@@ -7,8 +7,9 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/api.test.js",
-    "dist": "electron-builder --win nsis"
+    "test": "node --test test/api.test.js test/approval.test.js",
+    "dist": "electron-builder --win nsis",
+    "dist:linux": "electron-builder --linux AppImage pacman"
   },
   "devDependencies": {
     "@highlightjs/cdn-assets": "^11.13.0",
@@ -29,6 +30,21 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "pacman"
+      ],
+      "category": "Utility",
+      "executableName": "pxd-hermes",
+      "synopsis": "Desktop client for Hermes Agent",
+      "artifactName": "pxd-Hermes-${version}-${arch}.${ext}"
     }
+  },
+  "homepage": "https://github.com/joshpack/pxdHermes",
+  "author": {
+    "name": "pxdtek",
+    "email": "17101898+joshpack@users.noreply.github.com"
   }
 }

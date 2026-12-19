@@ -10,6 +10,15 @@ const conns = new Connections();
 const cfgFile = () => path.join(app.getPath('userData'), 'settings.json');
 const SECRET_KEYS = ['apiKey', 'cfClientSecret'];
 
+// Secrets are only written to disk encrypted by the OS (DPAPI, macOS Keychain, or a Linux keyring).
+// On Linux without a keyring Electron falls back to "basic_text", which is not real protection.
+function canEncrypt() {
+  if (!safeStorage.isEncryptionAvailable()) return false;
+  if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text') return false;
+  return true;
+}
+let secretsNotSaved = false;
+
 function loadCfg() {
   // Test hook: a plain JSON settings file, never written back.
   if (process.env.PXD_HERMES_TEST_CFG) console.error('pxd Hermes: using test settings');
@@ -17,9 +26,9 @@ function loadCfg() {
   try {
     const raw = JSON.parse(fs.readFileSync(cfgFile(), 'utf8'));
     for (const k of SECRET_KEYS) {
-      if (raw[k] && safeStorage.isEncryptionAvailable()) {
-        raw[k] = safeStorage.decryptString(Buffer.from(raw[k], 'base64'));
-      }
+      if (raw[k] && canEncrypt()) {
+        try { raw[k] = safeStorage.decryptString(Buffer.from(raw[k], 'base64')); } catch { raw[k] = ''; }
+      } else if (raw[k]) raw[k] = ''; // never trust a secret we cannot decrypt
     }
     return { baseUrl: '', apiKey: '', cfClientId: '', cfClientSecret: '', ...raw };
   } catch (e) {
@@ -32,9 +41,9 @@ function saveCfg(cfg) {
   if (process.env.PXD_HERMES_TEST_CFG) return;
   const out = { ...cfg };
   for (const k of SECRET_KEYS) {
-    if (out[k] && safeStorage.isEncryptionAvailable()) {
-      out[k] = safeStorage.encryptString(out[k]).toString('base64');
-    }
+    if (!out[k]) continue;
+    if (canEncrypt()) out[k] = safeStorage.encryptString(out[k]).toString('base64');
+    else { delete out[k]; secretsNotSaved = true; } // kept in memory for this session only
   }
   fs.mkdirSync(path.dirname(cfgFile()), { recursive: true });
   fs.writeFileSync(cfgFile(), JSON.stringify(out, null, 2));
@@ -67,7 +76,7 @@ app.whenReady().then(() => {
       saveCfg(cfg);
     } finally { fs.rmSync(process.env.PXD_HERMES_IMPORT, { force: true }); }
   }
-  ipcMain.handle('cfg:get', () => ({ ...cfg, apiKey: cfg.apiKey ? '••••' : '', cfClientSecret: cfg.cfClientSecret ? '••••' : '' }));
+  ipcMain.handle('cfg:get', () => ({ ...cfg, secretsNotSaved, apiKey: cfg.apiKey ? '••••' : '', cfClientSecret: cfg.cfClientSecret ? '••••' : '' }));
   ipcMain.handle('cfg:set', (_e, next) => {
     for (const k of SECRET_KEYS) if (next[k] === '••••') next[k] = cfg[k];
     cfg = { ...cfg, ...next };

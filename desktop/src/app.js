@@ -1010,6 +1010,8 @@ $('cfgForm').onsubmit = async (e) => {
   await H.setCfg(c); Object.assign(cfg, c);
   const ok = await checkConn();
   $('cfgStatus').textContent = ok ? 'Connected.' : `Could not connect: ${$('conn').title}`;
+  const fresh = await H.getCfg();
+  if (fresh.secretsNotSaved) $('cfgStatus').textContent += ' Your API key and Cloudflare secret are kept only until you close the app: no system keyring (KWallet or GNOME Keyring) is running, and they are never saved unencrypted.';
   if (ok) { loadSessions(); loadModels(); }
 };
 
