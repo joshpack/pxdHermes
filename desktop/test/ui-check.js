@@ -11,6 +11,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
   const outDir = process.argv[2] || os.tmpdir();
+  fs.mkdirSync(outDir, { recursive: true });
   const mock = await start();
   const cfgPath = path.join(os.tmpdir(), `pxdh-test-${process.pid}.json`);
   fs.writeFileSync(cfgPath, JSON.stringify({ baseUrl: `http://127.0.0.1:${mock.port}`, apiKey: 'testkey', sshHost: process.env.HERMES_SSH_HOST || '', sshUser: process.env.HERMES_SSH_USER || 'hermes' }));
