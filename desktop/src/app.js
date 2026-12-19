@@ -629,8 +629,17 @@ function renderUsage() {
   const prov = (modelOptions?.providers || []).find((p) => p.slug === slug);
   const windows = (prov?.usage?.windows || []).filter((w) => typeof w.used_percent === 'number' && w.resets_at);
   box.replaceChildren();
-  if (!windows.length) { box.hidden = true; warn.hidden = true; return; }
+  const ring = $('usageRing');
+  if (!windows.length) { box.hidden = true; warn.hidden = true; ring.hidden = true; return; }
   box.hidden = false;
+  // Always-visible ring: fills with the busiest window, green → yellow → red.
+  const pcts = windows.map((w) => Math.max(0, Math.min(100, Math.round(w.used_percent))));
+  const top = Math.max(...pcts);
+  ring.hidden = false;
+  ring.className = `usage-ring ${usageLevel(top)}`;
+  ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', `${top} 100`);
+  ring.title = `${prov.name}\n${windows.map((w, i) => `${w.label}: ${pcts[i]}% used, ${resetText(w.resets_at)}`).join('\n')}`;
+  ring.setAttribute('aria-label', `Plan usage ${top}%`);
   const tips = [];
   for (const w of windows) {
     const pct = Math.max(0, Math.min(100, Math.round(w.used_percent)));
@@ -680,6 +689,7 @@ function chooseModel(m) {
   $('modelMenu').hidden = true;
 }
 
+$('usageRing').onclick = (e) => { e.stopPropagation(); if ($('modelMenu').hidden) $('modelBtn').click(); };
 $('modelBtn').onclick = async (e) => {
   e.stopPropagation();
   const menu = $('modelMenu');
