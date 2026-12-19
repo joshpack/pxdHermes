@@ -27,7 +27,11 @@ test('full chat flow against mock Hermes', async () => {
     const events = [];
     await streamRun(cfg, run.run_id, (ev) => {
       events.push(ev);
-      if (ev.event === 'approval.request') api.approve(cfg, run.run_id, 'once', ev.request_id);
+      if (ev.event === 'approval.request') {
+        // Session-bound runs carry prompt_id only; it goes back as request_id.
+        assert.ok(ev.prompt_id && !('request_id' in ev));
+        api.approve(cfg, run.run_id, 'once', ev.request_id || ev.prompt_id);
+      }
     });
     const names = events.map((e) => e.event);
     assert.deepStrictEqual(names, ['run.started', 'message.delta', 'message.delta', 'tool.started', 'tool.completed', 'subagent.start', 'subagent.complete', 'tool.started',

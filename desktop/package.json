@@ -25,7 +25,8 @@
       "src/**"
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.png"
     },
     "nsis": {
       "oneClick": false,
@@ -39,7 +40,15 @@
       "category": "Utility",
       "executableName": "pxd-hermes",
       "synopsis": "Desktop client for Hermes Agent",
-      "artifactName": "pxd-Hermes-${version}-${arch}.${ext}"
+      "artifactName": "pxd-Hermes-${version}-${arch}.${ext}",
+      "syncDesktopName": true,
+      "icon": "build/icon.png",
+      "desktop": {
+        "entry": {
+          "Name": "pxd Hermes",
+          "StartupWMClass": "pxd-hermes"
+        }
+      }
     }
   },
   "homepage": "https://github.com/joshpack/pxdHermes",
@@ -50,5 +59,6 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/joshpack/pxdHermes.git"
-  }
+  },
+  "desktopName": "pxd-hermes.desktop"
 }

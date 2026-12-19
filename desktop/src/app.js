@@ -769,7 +769,7 @@ function showApproval(runId, ev) {
     const b = el('button', c === 'deny' ? 'danger' : (c === 'once' ? 'primary' : ''), CHOICE_LABEL[c] || c);
     b.onclick = async () => {
       row.querySelectorAll('button').forEach((x) => { x.disabled = true; });
-      try { await H.call('approve', runId, c, ev.request_id); if (activeRun?.runId === runId && activeRun.pendingApproval === ev) activeRun.pendingApproval = null; row.replaceWith(el('div', 'note', `Answered: ${CHOICE_LABEL[c] || c}`)); }
+      try { await H.call('approve', runId, c, ev.request_id || ev.prompt_id); if (activeRun?.runId === runId && activeRun.pendingApproval === ev) activeRun.pendingApproval = null; row.replaceWith(el('div', 'note', `Answered: ${CHOICE_LABEL[c] || c}`)); }
       catch (e) { box.append(el('div', 'error', e.message)); row.querySelectorAll('button').forEach((x) => { x.disabled = false; }); }
     };
     row.append(b);

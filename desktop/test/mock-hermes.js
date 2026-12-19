@@ -44,7 +44,7 @@ function start(port = 0, key = 'testkey') {
     if (req.method === "GET" && (m = p.match(/^\/v1\/runs\/([^/]+)$/))) {
       const r = runs.get(m[1]); if (!r) return send(404, { error: { message: "no run" } });
       return send(200, { run_id: m[1], status: "running", execution_generation: 1,
-        pending_controls: r.waiting ? [{ kind: "approval", request_id: "req1", prompt_id: "req1", choices: ["once", "session", "always", "deny"] }] : [] });
+        pending_controls: r.waiting ? [{ kind: "approval", prompt_id: "req1", execution_generation: 1, choices: ["once", "deny", "session", "always"] }] : [] });
     }
     if ((m = p.match(/^\/v1\/runs\/([^/]+)\/approval$/))) {
       const r = runs.get(m[1]); if (!r?.waiting) return send(409, { error: { message: 'Run has no pending approval' } });
@@ -70,7 +70,8 @@ function start(port = 0, key = 'testkey') {
       res.write(': keepalive\n\n');
       const choice = await new Promise((ok) => {
         r.waiting = ok;
-        ev('approval.request', { command: 'rm -rf /tmp/x', description: 'recursive delete', choices: ['once', 'session', 'always', 'deny'], request_id: 'req1' });
+        // Session-bound runs (every run this app starts) carry prompt_id, not request_id (gateway/session_pending_controls.py).
+        ev('approval.request', { kind: 'approval', prompt_id: 'req1', execution_generation: 1, command: 'rm -rf /tmp/x', description: 'recursive delete', choices: ['once', 'deny', 'session', 'always'] });
       });
       ev('approval.responded', { choice });
       ev('tool.completed', { tool: 'terminal', duration: 0.1, error: choice === 'deny', preview: choice === 'deny' ? 'BLOCKED: denied' : 'ok' });

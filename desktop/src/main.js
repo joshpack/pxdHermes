@@ -56,7 +56,7 @@ const streams = new Map();
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 840, minWidth: 820, minHeight: 500,
-    title: 'pxd Hermes', backgroundColor: '#1f1e1d', autoHideMenuBar: true,
+    title: 'pxd Hermes', icon: path.join(__dirname, 'icon.png'), backgroundColor: '#1f1e1d', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'index.html'));
