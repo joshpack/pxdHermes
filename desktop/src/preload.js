@@ -8,5 +8,10 @@ contextBridge.exposeInMainWorld('hermes', {
   stream: (runId) => ipcRenderer.invoke('run:stream', runId),
   pickBg: () => ipcRenderer.invoke('bg:pick'),
   customBg: () => ipcRenderer.invoke('bg:custom'),
+  connStart: () => ipcRenderer.invoke('conn:start'),
+  connStop: () => ipcRenderer.invoke('conn:stop'),
+  connState: () => ipcRenderer.invoke('conn:state'),
+  conn: (method, path, body) => ipcRenderer.invoke('conn:call', method, path, body),
+  copy: (text) => navigator.clipboard.writeText(text),
   onRunEvent: (fn) => ipcRenderer.on('run:event', (_e, runId, ev) => fn(runId, ev)),
 });

@@ -3,6 +3,9 @@ const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('ele
 const fs = require('fs');
 const path = require('path');
 const { api, streamRun } = require('./api');
+const { Connections } = require('./connections');
+
+const conns = new Connections();
 
 const cfgFile = () => path.join(app.getPath('userData'), 'settings.json');
 const SECRET_KEYS = ['apiKey', 'cfClientSecret'];
@@ -89,6 +92,10 @@ app.whenReady().then(() => {
     fs.copyFileSync(src, dest);
     return asDataUrl(dest);
   });
+  ipcMain.handle('conn:start', () => conns.start(cfg));
+  ipcMain.handle('conn:stop', () => conns.stop());
+  ipcMain.handle('conn:state', () => ({ status: conns.state.status, error: conns.state.error }));
+  ipcMain.handle('conn:call', (_e, method, p, body) => conns.call(method, p, body));
   ipcMain.handle('api', async (_e, name, ...args) => {
     if (!api[name]) throw new Error(`unknown call ${name}`);
     return api[name](cfg, ...args);
@@ -105,4 +112,4 @@ app.whenReady().then(() => {
   createWindow();
 });
 
-app.on('window-all-closed', () => { for (const c of streams.values()) c.abort(); app.quit(); });
+app.on('window-all-closed', async () => { for (const c of streams.values()) c.abort(); await conns.stop(); app.quit(); });

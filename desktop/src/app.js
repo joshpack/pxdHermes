@@ -45,6 +45,7 @@ function showTab(name) {
   document.querySelectorAll('.page').forEach((p) => p.classList.toggle('active', p.id === name));
   if (name === 'jobs') loadJobs();
   if (name === 'reference') loadReference();
+  if (name === 'connections') loadConnections();
 }
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
@@ -62,7 +63,21 @@ function renderText(node, text) {
 // Assistant replies are Markdown: parse with marked, then strip anything unsafe with DOMPurify.
 marked.setOptions({ gfm: true, breaks: true });
 function renderMarkdown(node, text) {
-  node.innerHTML = DOMPurify.sanitize(marked.parse(String(text || '')), { FORBID_TAGS: ['style', 'form', 'input', 'img'] });
+  node._raw = String(text || '');
+  node.innerHTML = DOMPurify.sanitize(marked.parse(node._raw), { FORBID_TAGS: ['style', 'form', 'input', 'img'] });
+  node.querySelectorAll('pre > code').forEach((code) => {
+    const lang = ((code.className.match(/language-([\w+#-]+)/) || [])[1] || '').toLowerCase();
+    if (lang && hljs.getLanguage(lang)) { try { hljs.highlightElement(code); } catch { /* plain */ } }
+    else if (code.textContent.length < 20000) { const r = hljs.highlightAuto(code.textContent); code.innerHTML = r.value; code.classList.add('hljs'); }
+    const pre = code.parentElement;
+    const box = el('div', 'code-block');
+    const head = el('div', 'code-head');
+    head.append(el('span', null, lang || 'code'));
+    const btn = el('button', 'code-copy', 'Copy');
+    btn.onclick = () => copyText(code.textContent, btn);
+    head.append(btn);
+    pre.replaceWith(box); box.append(head, pre);
+  });
   node.querySelectorAll('table').forEach((t) => {
     if (t.parentElement.classList.contains('table-wrap')) return;
     const w = el('div', 'table-wrap'); t.replaceWith(w); w.append(t);
@@ -115,6 +130,14 @@ async function saveAppearance(patch) {
   if ('bg' in patch) buildBgGrid();
 }
 
+function applyChatPrefs() {
+  document.documentElement.style.setProperty('--chat-size', `${cfg.fontSize ?? 15}px`);
+  document.body.classList.toggle('show-times', !!cfg.showTimes);
+}
+$('fontSize').addEventListener('input', () => { cfg.fontSize = Number($('fontSize').value); $('fontSizeVal').textContent = `${cfg.fontSize}px`; applyChatPrefs(); });
+$('fontSize').addEventListener('change', () => H.setCfg({ fontSize: cfg.fontSize }));
+$('showTimes').addEventListener('change', () => { cfg.showTimes = $('showTimes').checked; applyChatPrefs(); H.setCfg({ showTimes: cfg.showTimes }); });
+
 for (const [id, key, def] of [['bgOpacity', 'bgOpacity', 55], ['glass', 'glass', 82]]) {
   $(id).addEventListener('input', () => {
     $(`${id}Val`).textContent = `${$(id).value}%`;
@@ -141,12 +164,52 @@ async function loadSessions() {
       if (s.hidden) continue;
       const name = s.title || s.preview || s.id;
       const li = el('li', s.id === current ? 'sel' : '', name);
+      li.dataset.search = `${name} ${s.preview || ''}`.toLowerCase();
       li.title = `${name}\n${s.source || ''} · ${s.message_count ?? 0} messages`;
       li.onclick = () => { showTab('chat'); openSession(s.id, name); };
       list.append(li);
     }
+    filterChats();
   } catch (e) { list.replaceChildren(el('li', 'note', 'Could not load chats')); }
 }
+function filterChats() {
+  const q = $('chatSearch').value.trim().toLowerCase();
+  document.querySelectorAll('#sessionList li[data-search]').forEach((li) => { li.hidden = !!q && !li.dataset.search.includes(q); });
+}
+$('chatSearch').oninput = filterChats;
+$('chatSearch').onkeydown = (e) => {
+  if (e.key === 'Escape') { e.target.value = ''; filterChats(); e.target.blur(); }
+  if (e.key === 'Enter') { const li = [...document.querySelectorAll('#sessionList li[data-search]')].find((x) => !x.hidden); if (li) li.click(); }
+};
+
+// Export the open chat as Markdown.
+$('exportBtn').onclick = () => {
+  const parts = [`# ${$('convTitle').textContent}\n`];
+  document.querySelectorAll('#messages .turn').forEach((t) => {
+    const m = t.querySelector('.msg');
+    parts.push(`**${t.classList.contains('user') ? 'You' : 'Hermes'}:**\n\n${m._raw || m.textContent}\n`);
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([parts.join('\n')], { type: 'text/markdown' }));
+  a.download = `${$('convTitle').textContent.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80) || 'chat'}.md`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+
+// Scroll-to-bottom button.
+$('scroller').addEventListener('scroll', () => {
+  const s = $('scroller'); $('toBottom').hidden = s.scrollHeight - s.scrollTop - s.clientHeight < 200;
+});
+$('toBottom').onclick = () => { const s = $('scroller'); s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' }); };
+
+// Keyboard shortcuts.
+document.addEventListener('keydown', (e) => {
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); }
+  else if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); $('chatSearch').focus(); $('chatSearch').select(); }
+  else if (ctrl && e.key === ',') { e.preventDefault(); showTab('settings'); }
+  else if (ctrl && e.key.toLowerCase() === 'l') { e.preventDefault(); showTab('chat'); $('input').focus(); }
+  else if (e.key === 'Escape' && activeRun && $('modelMenu').hidden) { $('stopBtn').click(); }
+});
 
 function newChat() {
   if (activeRun) return;
@@ -166,16 +229,49 @@ async function openSession(id, title) {
     for (const m of res.data || []) {
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const t = textOf(m.content);
-      if (t) addMsg(m.role, t);
+      if (t) addMsg(m.role, t, m.timestamp);
       for (const tc of m.tool_calls || []) addTool(tc.function?.name || tc.name || 'tool', '', false, true);
     }
   } catch (e) { box.append(el('div', 'error', e.message)); }
   setWelcome(); scroll();
 }
 
-function addMsg(role, text) {
-  const d = el('div', `msg ${role}`); (role === 'assistant' ? renderMarkdown : renderText)(d, text);
-  $('messages').append(d); setWelcome(); return d;
+function copyText(text, btn) {
+  navigator.clipboard.writeText(text).then(() => {
+    if (!btn) return;
+    const old = btn.textContent; btn.textContent = 'Copied'; btn.classList.add('done');
+    setTimeout(() => { btn.textContent = old; btn.classList.remove('done'); }, 1400);
+  });
+}
+
+function addMsg(role, text, when) {
+  const turn = el('div', `turn ${role}`);
+  const d = el('div', `msg ${role}`);
+  if (role === 'assistant') renderMarkdown(d, text); else { renderText(d, text); d._raw = String(text || ''); }
+  const bar = el('div', 'msg-bar');
+  const t = when ? new Date(typeof when === 'number' ? when * 1000 : when) : new Date();
+  bar.append(el('span', 'msg-time', t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })));
+  const copy = el('button', 'mini', 'Copy'); copy.title = 'Copy this message';
+  copy.onclick = () => copyText(d._raw, copy); bar.append(copy);
+  if (role === 'user') {
+    const edit = el('button', 'mini', 'Edit'); edit.title = 'Put this message back in the input box';
+    edit.onclick = () => { const i = $('input'); i.value = d._raw; i.dispatchEvent(new Event('input')); i.focus(); };
+    bar.append(edit);
+  } else {
+    const retry = el('button', 'mini', 'Retry'); retry.title = 'Ask Hermes again with the message before this reply';
+    retry.onclick = () => retryFrom(turn); bar.append(retry);
+  }
+  turn.append(d, bar);
+  $('messages').append(turn); setWelcome(); return d;
+}
+
+function retryFrom(turn) {
+  if (activeRun) return;
+  let p = turn.previousElementSibling;
+  while (p && !p.classList.contains('user')) p = p.previousElementSibling;
+  const text = p?.querySelector('.msg')?._raw;
+  if (!text) return;
+  $('input').value = text; $('composer').requestSubmit();
 }
 
 function addTool(name, preview, isErr, done) {
@@ -274,7 +370,13 @@ document.addEventListener('click', () => { $('modelMenu').hidden = true; });
 // ---------- sending and streaming ----------
 const input = $('input');
 input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 240)}px`; });
-input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); } });
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); }
+  if (e.key === 'ArrowUp' && !input.value) {
+    const last = [...document.querySelectorAll('#messages .turn.user .msg')].pop();
+    if (last) { e.preventDefault(); input.value = last._raw; input.dispatchEvent(new Event('input')); }
+  }
+});
 
 $('composer').onsubmit = async (e) => {
   e.preventDefault();
@@ -444,18 +546,225 @@ function filterReference() {
 $('refSearch').oninput = filterReference;
 $('refreshRef').onclick = loadReference;
 
+
+// ---------- connections (Hermes settings backend over SSH) ----------
+let connBusy = false;
+function connBadge(status, error) {
+  const b = $('connStatus');
+  b.textContent = status === 'on' ? 'Connected over SSH' : status === 'starting' ? 'Connecting…' : (error ? 'Not connected' : 'Not connected');
+  b.className = `badge${status === 'on' ? ' on' : ''}`;
+  $('connBtn').textContent = status === 'on' ? 'Disconnect' : 'Connect';
+}
+
+async function loadConnections() {
+  const st = await H.connState();
+  connBadge(st.status, st.error);
+  if (st.status === 'on') return renderConnections();
+  const body = $('connBody'); body.replaceChildren();
+  if (!cfg.sshHost) body.append(el('p', 'hint', 'Add the SSH host and user in Settings → Connection, then press Connect.'));
+  else body.append(el('p', 'hint', `Press Connect to reach Hermes on ${cfg.sshUser || 'hermes'}@${cfg.sshHost}.`));
+  if (st.error) body.append(el('div', 'error', st.error));
+}
+
+$('connBtn').onclick = async () => {
+  if (connBusy) return; connBusy = true;
+  try {
+    const st = await H.connState();
+    if (st.status === 'on') { await H.connStop(); await loadConnections(); return; }
+    connBadge('starting');
+    $('connBody').replaceChildren(el('p', 'hint', 'Starting a private Hermes backend over SSH…'));
+    await H.connStart();
+    await loadConnections();
+  } catch (e) {
+    connBadge('off', e.message);
+    $('connBody').replaceChildren(el('div', 'error', e.message));
+  } finally { connBusy = false; }
+};
+
+function sectionHead(title, ...buttons) {
+  const h = el('h3', 'sec-head', title);
+  for (const b of buttons) h.append(b);
+  return h;
+}
+function btn(label, cls, fn) {
+  const b = el('button', cls || 'ghost', label);
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await fn(b); } catch (e) { alert(e.message); } finally { b.disabled = false; }
+  };
+  return b;
+}
+
+async function renderConnections() {
+  const body = $('connBody');
+  body.replaceChildren(el('p', 'hint', 'Loading…'));
+  const [mcp, catalog, msg] = await Promise.all([
+    H.conn('GET', '/api/mcp/servers').catch((e) => ({ error: e.message })),
+    H.conn('GET', '/api/mcp/catalog').catch((e) => ({ error: e.message })),
+    H.conn('GET', '/api/messaging/platforms').catch((e) => ({ error: e.message })),
+  ]);
+  body.replaceChildren();
+
+  // MCP servers
+  const addBtn = el('button', 'ghost', '＋ Add server');
+  body.append(sectionHead('MCP servers', addBtn));
+  const addForm = mcpAddForm(); addForm.hidden = true;
+  addBtn.onclick = () => { addForm.hidden = !addForm.hidden; };
+  body.append(addForm);
+  if (mcp.error) body.append(el('div', 'error', mcp.error));
+  for (const s of mcp.servers || []) {
+    const card = el('div', 'job');
+    const title = el('strong', null, s.name);
+    title.append(el('span', `badge${s.enabled ? ' on' : ''}`, s.enabled ? 'on' : 'off'));
+    card.append(title, el('div', 'meta', `${s.transport} · ${s.url || [s.command, ...(s.args || [])].join(' ')}${s.source ? ` · from ${s.source}` : ''}`));
+    const out = el('div', 'conn-out');
+    const acts = el('div', 'acts');
+    acts.append(btn('Test', 'ghost', async (b) => {
+      b.textContent = 'Testing…';
+      try {
+        const r = await H.conn('POST', `/api/mcp/servers/${encodeURIComponent(s.name)}/test`);
+        out.replaceChildren(el('div', r.ok ? 'note ok-text' : 'error', r.ok ? `Works · ${(r.tools || []).length} tools: ${(r.tools || []).map((t) => t.name).slice(0, 12).join(', ')}${(r.tools || []).length > 12 ? '…' : ''}` : (r.error || 'Test failed')));
+      } finally { b.textContent = 'Test'; }
+    }));
+    acts.append(btn(s.enabled ? 'Turn off' : 'Turn on', 'ghost', async () => {
+      await H.conn('PUT', `/api/mcp/servers/${encodeURIComponent(s.name)}/enabled`, { enabled: !s.enabled });
+      renderConnections();
+    }));
+    acts.append(btn('Remove', 'ghost danger', async () => {
+      if (!confirm(`Remove the MCP server "${s.name}" from Hermes?`)) return;
+      await H.conn('DELETE', `/api/mcp/servers/${encodeURIComponent(s.name)}`);
+      renderConnections();
+    }));
+    card.append(acts, out);
+    body.append(card);
+  }
+  if (!mcp.error && !(mcp.servers || []).length) body.append(el('p', 'hint', 'No MCP servers yet.'));
+
+  // Catalog
+  const entries = catalog.entries || [];
+  if (entries.length) {
+    body.append(sectionHead('Install from the catalog'));
+    const grid = el('div', 'ref-grid');
+    const installed = new Set((mcp.servers || []).map((s) => s.name));
+    for (const c of entries) {
+      const d = el('div', 'ref-item');
+      d.append(el('b', null, c.title || c.name), el('span', null, c.description || ''));
+      if (installed.has(c.name)) d.append(el('div', 'note', 'Installed'));
+      else d.append(btn('Install', 'ghost', async () => {
+        const need = (c.required_env || c.env || []).map((k) => (typeof k === 'string' ? k : k.key || k.name)).filter(Boolean);
+        if (need.length) { alert(`This server needs: ${need.join(', ')}. Add it with "Add server" and fill those in.`); return; }
+        await H.conn('POST', '/api/mcp/catalog/install', { name: c.name, enable: true });
+        renderConnections();
+      }));
+      grid.append(d);
+    }
+    body.append(grid);
+  }
+
+  // Messaging platforms
+  const restart = btn('Restart gateway', 'ghost', async () => {
+    if (!confirm('Restart the Hermes gateway now? Chats in progress are interrupted, and messaging reconnects in a few seconds.')) return;
+    await H.conn('POST', '/api/gateway/restart', {});
+    alert('Restart requested.');
+  });
+  body.append(sectionHead('Messaging', restart));
+  body.append(el('p', 'hint', 'Changes to messaging take effect after a gateway restart.'));
+  if (msg.error) body.append(el('div', 'error', msg.error));
+  const plats = (msg.platforms || []).filter((p) => p.id !== 'api_server');
+  plats.sort((a, b) => (b.configured - a.configured) || a.name.localeCompare(b.name));
+  for (const p of plats) body.append(platformCard(p));
+}
+
+function mcpAddForm() {
+  const f = el('form', 'card');
+  f.innerHTML = '';
+  const name = el('input'); name.placeholder = 'Name, e.g. github'; name.required = true;
+  const kind = el('select'); for (const [v, t] of [['url', 'Remote (URL)'], ['command', 'Local command']]) { const o = el('option', null, t); o.value = v; kind.append(o); }
+  const url = el('input'); url.placeholder = 'https://example.com/mcp';
+  const cmd = el('input'); cmd.placeholder = 'Command, e.g. npx -y @modelcontextprotocol/server-github'; cmd.hidden = true;
+  const env = el('textarea'); env.rows = 2; env.placeholder = 'Environment, one KEY=value per line (optional)';
+  const token = el('input'); token.type = 'password'; token.placeholder = 'Bearer token (optional, remote servers)';
+  kind.onchange = () => { url.hidden = kind.value !== 'url'; token.hidden = kind.value !== 'url'; cmd.hidden = kind.value === 'url'; };
+  const row = el('div', 'row2'); row.append(name, kind);
+  const submit = el('button', 'primary', 'Add server'); submit.type = 'submit';
+  const out = el('div');
+  f.append(row, url, cmd, env, token, submit, out);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = { name: name.value.trim(), env: {} };
+    for (const line of env.value.split('\n')) { const i = line.indexOf('='); if (i > 0) body.env[line.slice(0, i).trim()] = line.slice(i + 1).trim(); }
+    if (kind.value === 'url') { body.url = url.value.trim(); if (token.value) { body.auth = 'header'; body.bearer_token = token.value; } }
+    else { const parts = cmd.value.trim().split(/\s+/); body.command = parts.shift(); body.args = parts; }
+    submit.disabled = true;
+    try { await H.conn('POST', '/api/mcp/servers', body); renderConnections(); }
+    catch (err) { out.replaceChildren(el('div', 'error', err.message)); }
+    finally { submit.disabled = false; }
+  };
+  return f;
+}
+
+function platformCard(p) {
+  const card = el('div', 'job');
+  const title = el('strong', null, p.name);
+  const state = p.configured ? (p.state || (p.enabled ? 'enabled' : 'off')) : 'not set up';
+  title.append(el('span', `badge${p.state === 'connected' ? ' on' : ''}`, state));
+  card.append(title, el('div', 'meta', p.description || ''));
+  if (p.error_message) card.append(el('div', 'error', p.error_message));
+  const det = el('details', 'plat');
+  det.append(el('summary', null, p.configured ? 'Settings' : 'Set up'));
+  const form = el('form', 'plat-form');
+  const fields = [];
+  for (const v of (p.env_vars || []).filter((x) => !x.advanced)) {
+    const lab = el('label');
+    lab.append(document.createTextNode(`${v.prompt || v.key}${v.required ? ' *' : ''}`));
+    const inp = el('input'); inp.type = v.is_password ? 'password' : 'text';
+    inp.placeholder = v.is_set ? (v.is_password ? 'Saved (leave blank to keep)' : (v.value || 'Saved')) : (v.description || '');
+    if (!v.is_password && v.value) inp.value = v.value;
+    lab.append(inp);
+    if (v.description && v.is_set) lab.append(el('small', null, v.description));
+    fields.push([v, inp]); form.append(lab);
+  }
+  const en = el('label', 'check'); const enBox = el('input'); enBox.type = 'checkbox'; enBox.checked = !!p.enabled;
+  en.append(enBox, document.createTextNode(' Enabled'));
+  form.append(en);
+  const acts = el('div', 'acts');
+  const save = el('button', 'primary', 'Save'); save.type = 'submit';
+  acts.append(save, btn('Test', 'ghost', async () => {
+    const r = await H.conn('POST', `/api/messaging/platforms/${encodeURIComponent(p.id)}/test`, {});
+    out.replaceChildren(el('div', r.ok === false ? 'error' : 'note ok-text', r.message || r.detail || (r.ok === false ? 'Test failed' : 'Test passed')));
+  }));
+  if (p.docs_url) { const a = el('button', 'ghost', 'Docs'); a.type = 'button'; a.onclick = () => window.open(p.docs_url); acts.append(a); }
+  const out = el('div');
+  form.append(acts, out);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const env = {};
+    for (const [v, inp] of fields) { const val = inp.value.trim(); if (val && !(v.is_set && !v.is_password && val === v.value)) env[v.key] = val; }
+    save.disabled = true;
+    try {
+      await H.conn('PUT', `/api/messaging/platforms/${encodeURIComponent(p.id)}`, { enabled: enBox.checked, env });
+      out.replaceChildren(el('div', 'note ok-text', 'Saved. Restart the gateway to apply.'));
+    } catch (err) { out.replaceChildren(el('div', 'error', err.message)); }
+    finally { save.disabled = false; }
+  };
+  det.append(form); card.append(det);
+  return card;
+}
+
 // ---------- settings ----------
 async function loadSettings() {
   cfg = await H.getCfg();
   if (!cfg.bg) cfg.bg = 'neural';
-  for (const k of ['baseUrl', 'apiKey', 'cfClientId', 'cfClientSecret']) $(k).value = cfg[k] || '';
+  for (const k of ['baseUrl', 'apiKey', 'cfClientId', 'cfClientSecret', 'sshHost', 'sshUser', 'sshKey']) $(k).value = cfg[k] || '';
+  $('fontSize').value = cfg.fontSize ?? 15; $('fontSizeVal').textContent = `${$('fontSize').value}px`;
+  $('showTimes').checked = !!cfg.showTimes; applyChatPrefs();
   $('bgOpacity').value = cfg.bgOpacity ?? 55; $('bgOpacityVal').textContent = `${$('bgOpacity').value}%`;
   $('glass').value = cfg.glass ?? 82; $('glassVal').textContent = `${$('glass').value}%`;
   await applyBackground(); buildBgGrid();
 }
 $('cfgForm').onsubmit = async (e) => {
   e.preventDefault();
-  const c = {}; for (const k of ['baseUrl', 'apiKey', 'cfClientId', 'cfClientSecret']) c[k] = $(k).value.trim();
+  const c = {}; for (const k of ['baseUrl', 'apiKey', 'cfClientId', 'cfClientSecret', 'sshHost', 'sshUser', 'sshKey']) c[k] = $(k).value.trim();
   await H.setCfg(c); Object.assign(cfg, c);
   const ok = await checkConn();
   $('cfgStatus').textContent = ok ? 'Connected.' : `Could not connect: ${$('conn').title}`;

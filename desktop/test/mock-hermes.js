@@ -62,7 +62,7 @@ function start(port = 0, key = 'testkey') {
       });
       ev('approval.responded', { choice });
       ev('tool.completed', { tool: 'terminal', duration: 0.1, error: choice === 'deny', preview: choice === 'deny' ? 'BLOCKED: denied' : 'ok' });
-      const out = `Done (${choice}).\n\n### Fallback Chain (ordered)\n\n| Order | Provider | Model |\n|---|---|---|\n| 1 | \`openrouter\` (free) | \`nemotron\` |\n| 2 | \`custom\` | **glm-5.3** |\n\n- item one\n- item two\n\n[link](https://example.com) <img src=x onerror=alert(1)><script>alert(2)</script>`;
+      const out = `Done (${choice}).\n\n### Fallback Chain (ordered)\n\n| Order | Provider | Model |\n|---|---|---|\n| 1 | \`openrouter\` (free) | \`nemotron\` |\n| 2 | \`custom\` | **glm-5.3** |\n\n- item one\n- item two\n\n\`\`\`python\ndef hi():\n    return 1\n\`\`\`\n\n[link](https://example.com) <img src=x onerror=alert(1)><script>alert(2)</script>`;
       msgs.get(r.session_id)?.push({ role: 'user', content: r.input }, { role: 'assistant', content: out });
       ev('run.completed', { output: out });
       res.end(': stream closed\n\n');

@@ -13,7 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const outDir = process.argv[2] || os.tmpdir();
   const mock = await start();
   const cfgPath = path.join(os.tmpdir(), `pxdh-test-${process.pid}.json`);
-  fs.writeFileSync(cfgPath, JSON.stringify({ baseUrl: `http://127.0.0.1:${mock.port}`, apiKey: 'testkey' }));
+  fs.writeFileSync(cfgPath, JSON.stringify({ baseUrl: `http://127.0.0.1:${mock.port}`, apiKey: 'testkey', sshHost: process.env.HERMES_SSH_HOST || '', sshUser: process.env.HERMES_SSH_USER || 'hermes' }));
   const electron = require('electron');
   const app = spawn(electron, ['.', '--remote-debugging-port=9339'], {
     cwd: path.join(__dirname, '..'), env: { ...process.env, PXD_HERMES_TEST_CFG: cfgPath }, stdio: 'ignore',
@@ -77,6 +77,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await waitFor("[...document.querySelectorAll('.msg.assistant')].some(m => m.textContent.includes('Done (once).'))", 'final answer');
     check('markdown table rendered', await js("document.querySelectorAll('.msg.assistant table tr').length === 3"));
     check('markdown heading and list rendered', await js("!!document.querySelector('.msg.assistant h3') && document.querySelectorAll('.msg.assistant li').length === 2"));
+    check('code block has copy button and language', await js("document.querySelector('.code-block .code-head span').textContent === 'python' && !!document.querySelector('.code-block .code-copy')"));
+    check('code is syntax highlighted', await js("!!document.querySelector('.code-block code.hljs .hljs-keyword')"));
+    check('message actions shown', await js("[...document.querySelectorAll('.turn.assistant:last-child .mini')].map(b=>b.textContent).join(',') === 'Copy,Retry'"));
+    await js("document.querySelector('#chatSearch').value='first'; document.querySelector('#chatSearch').dispatchEvent(new Event('input'))");
+    check('chat search filters list', await js("[...document.querySelectorAll('#sessionList li')].filter(l=>!l.hidden).length === 1"));
+    await js("document.querySelector('#chatSearch').value=''; document.querySelector('#chatSearch').dispatchEvent(new Event('input'))");
     check('unsafe html removed', await js("!document.querySelector('.msg.assistant img, .msg.assistant script')"));
     check('send button back after run', await js("!document.getElementById('sendBtn').hidden"));
     check('tool row completed', await js("[...document.querySelectorAll('.tool summary')].some(s => s.textContent === '✓terminal')"));
@@ -102,6 +108,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("document.querySelector('[data-tab=chat]').click()");
     await sleep(200);
     await shot('desktop-chat-bg.png');
+    if (process.env.HERMES_SSH_HOST) {
+      await js("document.querySelector('[data-tab=connections]').click()");
+      await sleep(300);
+      await js("document.getElementById('connBtn').click()");
+      for (let i = 0; i < 120 && !(await js("document.querySelectorAll('#connBody .job').length > 3")); i++) await sleep(500);
+      check('live: connections loaded over SSH', await js("document.getElementById('connStatus').textContent") === 'Connected over SSH');
+      check('live: MCP server listed', await js("[...document.querySelectorAll('#connBody .job strong')].some(s=>s.textContent.startsWith('supabase'))"));
+      check('live: Telegram listed as connected', await js("[...document.querySelectorAll('#connBody .job strong')].some(s=>s.textContent==='Telegramconnected')"));
+      await shot('desktop-connections.png');
+      await js("document.getElementById('connBtn').click()");
+      await sleep(3000);
+    }
     check('no page errors', errors.length === 0);
     if (errors.length) results.push(...errors);
   } catch (e) {
