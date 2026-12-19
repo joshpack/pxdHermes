@@ -267,7 +267,7 @@ function reattachRun(id) {
   if (!r || r.sessionId !== id) return;
   r.bubble = null; r.text = ''; r.group = null; r.tools = new Map(); r.subs = new Map();
   if (r.pendingApproval) showApproval(r.runId, r.pendingApproval);
-  else if (r.thinking) { $('messages').append(r.thinking); }
+  if (r.thinking && !r.thinking.hidden) $('messages').append(r.thinking);
 }
 
 function copyText(text, btn) {
@@ -311,6 +311,46 @@ function retryFrom(turn) {
   $('input').value = text; $('composer').requestSubmit();
 }
 
+// ---------- live status: what the run is doing right now ----------
+const ACTIVE_LABELS = {
+  skill_view: 'Reading a skill', skills_list: 'Looking through skills', skill_manage: 'Updating a skill',
+  terminal: 'Running a command', process: 'Checking a process', execute_code: 'Running code',
+  read_file: 'Reading a file', write_file: 'Writing a file', patch: 'Editing a file', search_files: 'Searching files',
+  web_search: 'Searching the web', web_extract: 'Reading a web page', browser_navigate: 'Opening a page',
+  browser_snapshot: 'Looking at the page', browser_click: 'Clicking on the page', browser_type: 'Typing on the page',
+  browser_vision: 'Looking at the page', vision_analyze: 'Looking at an image', image_generate: 'Making an image',
+  memory: 'Updating memory', session_search: 'Searching past chats', todo: 'Updating its plan', todo_list: 'Updating its plan',
+  clarify: 'Asking a question', delegate_task: 'Handing work to subagents', cronjob: 'Managing a scheduled job',
+  send_message: 'Sending a message', text_to_speech: 'Making audio',
+};
+function makeStatus() {
+  const s = el('div', 'thinking'); s.setAttribute('role', 'status'); s.setAttribute('aria-live', 'polite');
+  s._text = el('span', 'status-text', 'Thinking'); s._time = el('span', 'status-time', '');
+  s.append(el('span', 'status-dot'), s._text, s._time);
+  s._started = Date.now();
+  s._timer = setInterval(() => {
+    const sec = Math.floor((Date.now() - s._started) / 1000);
+    s._time.textContent = sec >= 2 ? (sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${sec % 60}s`) : '';
+  }, 1000);
+  return s;
+}
+function setStatus(s, label) { if (!s) return; s.hidden = false; s._text.textContent = label; s.title = label; }
+function stopStatus(s) { if (!s) return; clearInterval(s._timer); s.remove(); }
+// The label each run event puts on the status line; null hides it (the reply itself is streaming).
+function statusFor(ev) {
+  switch (ev.event) {
+    case 'message.delta': case 'message.interim': return null;
+    case 'tool.started': {
+      const d = shortDetail(ev.preview);
+      return `${ACTIVE_LABELS[ev.tool] || 'Working'}${d ? ` · ${d}` : ''}`;
+    }
+    case 'subagent.start': return `Subagent: ${shortDetail(ev.goal || ev.preview || '') || 'working'}`;
+    case 'approval.request': return 'Waiting for your approval';
+    case 'tool.completed': case 'subagent.complete': case 'approval.responded': case 'reasoning.available': return 'Thinking';
+    default: return undefined; // no change
+  }
+}
+
 // ---------- activity: tool calls and subagents, grouped and in plain words ----------
 const TOOL_LABELS = {
   skill_view: 'Read skill', skills_list: 'Listed skills', skill_manage: 'Updated a skill',
@@ -319,7 +359,7 @@ const TOOL_LABELS = {
   web_search: 'Searched the web', web_extract: 'Read a web page', browser_navigate: 'Opened a page',
   browser_snapshot: 'Looked at the page', browser_click: 'Clicked on the page', browser_type: 'Typed on the page',
   browser_vision: 'Looked at the page', vision_analyze: 'Looked at an image', image_generate: 'Made an image',
-  memory: 'Updated memory', session_search: 'Searched past chats', todo: 'Updated its plan',
+  memory: 'Updated memory', session_search: 'Searched past chats', todo: 'Updated its plan', todo_list: 'Updated its plan',
   clarify: 'Asked a question', delegate_task: 'Handed work to subagents', cronjob: 'Managed a scheduled job',
   send_message: 'Sent a message', text_to_speech: 'Made audio',
 };
@@ -668,7 +708,7 @@ $('composer').onsubmit = async (e) => {
   const text = input.value.trim();
   if (!text || activeRun || sending) return;
   sending = true;
-  const thinking = el('div', 'thinking', 'Thinking…'); thinking.setAttribute('role', 'status'); thinking.setAttribute('aria-live', 'polite');
+  const thinking = makeStatus();
   try {
     if (current && readOnly(currentSource)) { current = null; currentSource = null; $('roNote').hidden = true; $('messages').replaceChildren(); }
     if (!current) { const s = await H.call('createSession'); current = s.id; $('convTitle').textContent = text.slice(0, 60); }
@@ -682,7 +722,7 @@ $('composer').onsubmit = async (e) => {
     setBusy(true);
     await H.stream(run.run_id);
     scroll();
-  } catch (err) { sending = false; thinking.remove(); $('messages').append(el('div', 'error', err.message)); setBusy(false); activeRun = null; }
+  } catch (err) { sending = false; stopStatus(thinking); $('messages').append(el('div', 'error', err.message)); setBusy(false); activeRun = null; }
 };
 
 $('stopBtn').onclick = async () => { if (activeRun) { try { await H.call('stopRun', activeRun.runId); } catch { /* already done */ } } };
@@ -690,7 +730,7 @@ function setBusy(b) { $('sendBtn').hidden = b; $('stopBtn').hidden = !b; }
 function finishRun() {
   setTimeout(loadModels, 1500); // usage moves after each reply
   closeGroup(activeRun);
-  activeRun?.thinking?.remove();
+  stopStatus(activeRun?.thinking);
   if (activeRun?.bubble) activeRun.bubble.classList.remove('streaming');
   activeRun = null; setBusy(false); loadSessions();
 }
@@ -700,7 +740,10 @@ H.onRunEvent((runId, ev) => {
   if (!r || r.runId !== runId) return;
   if (ev.event === 'approval.request') r.pendingApproval = ev;
   else if (ev.event === 'approval.responded') r.pendingApproval = null;
-  if (ev.event === 'message.delta' || ev.event === 'message.interim' || ev.event === 'tool.started' || ev.event === 'subagent.start' || ev.event === 'approval.request') { r.thinking?.remove(); r.thinking = null; }
+  if (ev.event === 'message.delta' || ev.event === 'message.interim' || ev.event === 'tool.started' || ev.event === 'subagent.start' || ev.event === 'approval.request') { /* status follows below */ }
+  const label = statusFor(ev);
+  if (label === null && r.thinking) r.thinking.hidden = true;
+  else if (label) setStatus(r.thinking, label);
   if (!runVisible(r)) {
     // Its chat is not on screen: keep only run state; nothing is drawn into the chat being shown.
     if (ev.event === 'approval.request') loadSessions();
@@ -709,13 +752,11 @@ H.onRunEvent((runId, ev) => {
   }
   switch (ev.event) {
     case 'message.delta':
-      r.thinking?.remove();
       if (!r.bubble) { closeGroup(r); r.bubble = addMsg('assistant', '', null, r.model); r.bubble.classList.add('streaming'); }
       r.text += ev.delta || ''; renderMarkdown(r.bubble, r.text); break;
     case 'message.interim':
-      r.thinking?.remove(); if (!ev.already_streamed && ev.text) addMsg('assistant', ev.text, null, r.model); break;
+      if (!ev.already_streamed && ev.text) addMsg('assistant', ev.text, null, r.model); break;
     case 'tool.started': {
-      r.thinking?.remove();
       if (r.bubble) r.bubble.classList.remove('streaming');
       r.bubble = null; r.text = '';
       const g = activityGroup(r);
@@ -729,7 +770,6 @@ H.onRunEvent((runId, ev) => {
       break;
     }
     case 'subagent.start': {
-      r.thinking?.remove();
       const g = activityGroup(r);
       r.subs = r.subs || new Map();
       r.subs.set(ev.subagent_id || ev.delegation_id || ev.task_index || r.subs.size, addSubagent(g, ev));
@@ -747,7 +787,7 @@ H.onRunEvent((runId, ev) => {
         g._parts.list.append(th);
       }
       break;
-    case 'approval.request': r.thinking?.remove(); showApproval(runId, ev); break;
+    case 'approval.request': showApproval(runId, ev); break;
     case 'run.completed':
       if (!r.bubble && ev.output) addMsg('assistant', ev.output, null, ev.runtime?.model || r.model);
       else if (r.bubble && ev.output && ev.output !== r.text) renderMarkdown(r.bubble, ev.output);
@@ -764,6 +804,7 @@ H.onRunEvent((runId, ev) => {
     case 'client.closed': if (activeRun === r) finishRun(); break;
     default: break;
   }
+  if (activeRun === r && r.thinking && !r.thinking.hidden && $('messages').lastElementChild !== r.thinking) $('messages').append(r.thinking);
   scroll();
 });
 

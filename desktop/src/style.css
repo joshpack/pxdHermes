@@ -176,8 +176,15 @@ h2 button { font: 13px "Segoe UI", system-ui, sans-serif; }
 .turn { display: flex; flex-direction: column; gap: 3px; }
 .turn.user { align-items: flex-end; }
 .turn .msg.user { max-width: 78%; }
-.thinking { display: inline-flex; align-items: center; margin: 8px 0 8px 12px; padding: 6px 11px; border-radius: 999px; color: var(--muted); background: var(--panel); font-size: 13px; }
-.model-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 11px; line-height: 1.5; }
+.thinking { display: flex; align-items: center; gap: 9px; margin: 6px 0 6px 4px; padding: 4px 2px; color: var(--dim); font-size: 13.5px; max-width: 100%; }
+.thinking[hidden] { display: none; }
+.thinking .status-dot { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--accent); animation: status-pulse 1.4s ease-in-out infinite; }
+.thinking .status-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: linear-gradient(90deg, var(--dim) 0%, var(--dim) 40%, var(--text) 50%, var(--dim) 60%, var(--dim) 100%); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: status-shimmer 2.2s linear infinite; }
+.thinking .status-time { color: var(--faint); font-size: 12px; flex: none; }
+@keyframes status-pulse { 0%, 100% { transform: scale(0.75); opacity: 0.55; } 50% { transform: scale(1.1); opacity: 1; } }
+@keyframes status-shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@media (prefers-reduced-motion: reduce) { .thinking .status-dot, .thinking .status-text { animation: none; } .thinking .status-text { color: var(--dim); background: none; } }
+.model-pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); font-size: 11px; line-height: 1.5; }
 .msg-bar { display: flex; gap: 2px; align-items: center; opacity: 0; transition: opacity .15s; min-height: 22px; padding: 0 4px; }
 .turn:hover .msg-bar, .turn:last-child .msg-bar { opacity: 1; }
 .turn:has(.model-pill) .msg-bar { opacity: 1; }

@@ -67,6 +67,7 @@ function start(port = 0, key = 'testkey') {
       await wait(20);
       ev("subagent.complete", { subagent_id: "s1", status: "completed", tool_count: 3, duration_seconds: 4.2, summary: "Logs are clean." });
       ev('tool.started', { tool: 'terminal', preview: 'rm -rf /tmp/x' });
+      await wait(300);
       res.write(': keepalive\n\n');
       const choice = await new Promise((ok) => {
         r.waiting = ok;
