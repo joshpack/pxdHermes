@@ -62,7 +62,7 @@ const api = {
   health: (c) => call(c, 'GET', '/health'),
   capabilities: (c) => call(c, 'GET', '/v1/capabilities'),
   listSessions: (c) => call(c, 'GET', '/api/sessions?limit=100'),
-  createSession: (c, title) => call(c, 'POST', '/api/sessions', title ? { title } : {}),
+  createSession: async (c, title) => { const d = await call(c, 'POST', '/api/sessions', title ? { title } : {}); return d?.session || d; },
   renameSession: (c, id, title) => call(c, 'PATCH', `/api/sessions/${encodeURIComponent(id)}`, { title }),
   deleteSession: (c, id) => call(c, 'DELETE', `/api/sessions/${encodeURIComponent(id)}`),
   messages: (c, id) => call(c, 'GET', `/api/sessions/${encodeURIComponent(id)}/messages`),

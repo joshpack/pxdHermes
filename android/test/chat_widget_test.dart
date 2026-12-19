@@ -16,7 +16,7 @@ void main() {
       final path = req.url.path;
       http.StreamedResponse json(Object o, [int code = 200]) =>
           http.StreamedResponse(Stream.value(utf8.encode(jsonEncode(o))), code);
-      if (path == '/api/sessions' && req.method == 'POST') return json({'id': 's9'}, 201);
+      if (path == '/api/sessions' && req.method == 'POST') return json({'object': 'hermes.session', 'session': {'id': 's9'}}, 201);
       if (path == '/v1/runs') return json({'run_id': 'run_1', 'status': 'started'}, 202);
       if (path == '/v1/runs/run_1/events') return http.StreamedResponse(events.stream, 200);
       if (path == '/v1/runs/run_1/approval') {

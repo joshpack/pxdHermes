@@ -25,7 +25,7 @@ function start(port = 0, key = 'testkey') {
     if (p === '/api/sessions' && req.method === 'GET') return send(200, { object: 'list', data: [...sessions.values()] });
     if (p === '/api/sessions' && req.method === 'POST') {
       const id = `api_${sessions.size + 1}`; const s = { id, title: json.title || null, message_count: 0 };
-      sessions.set(id, s); msgs.set(id, []); return send(201, s);
+      sessions.set(id, s); msgs.set(id, []); return send(201, { object: 'hermes.session', session: s });
     }
     if ((m = p.match(/^\/api\/sessions\/([^/]+)$/))) {
       const id = decodeURIComponent(m[1]);

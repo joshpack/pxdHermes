@@ -93,7 +93,10 @@ class HermesApi {
 
   Future<void> health() => _call('GET', '/health');
   Future<List> sessions() async => _list(await _call('GET', '/api/sessions?limit=100'));
-  Future<Map> createSession() async => await _call('POST', '/api/sessions', {}) as Map;
+  Future<Map> createSession() async {
+    final d = await _call('POST', '/api/sessions', {}) as Map;
+    return (d['session'] ?? d) as Map;
+  }
   Future<void> renameSession(String id, String title) => _call('PATCH', '/api/sessions/${_e(id)}', {'title': title});
   Future<void> deleteSession(String id) => _call('DELETE', '/api/sessions/${_e(id)}');
   Future<List> messages(String id) async => _list(await _call('GET', '/api/sessions/${_e(id)}/messages'));

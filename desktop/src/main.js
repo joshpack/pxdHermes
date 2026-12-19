@@ -54,6 +54,13 @@ function createWindow() {
 
 app.whenReady().then(() => {
   cfg = loadCfg();
+  // One-time import of connection settings from a JSON file (deleted after reading).
+  if (process.env.PXD_HERMES_IMPORT) {
+    try {
+      cfg = { ...cfg, ...JSON.parse(fs.readFileSync(process.env.PXD_HERMES_IMPORT, 'utf8')) };
+      saveCfg(cfg);
+    } finally { fs.rmSync(process.env.PXD_HERMES_IMPORT, { force: true }); }
+  }
   ipcMain.handle('cfg:get', () => ({ ...cfg, apiKey: cfg.apiKey ? '••••' : '', cfClientSecret: cfg.cfClientSecret ? '••••' : '' }));
   ipcMain.handle('cfg:set', (_e, next) => {
     for (const k of SECRET_KEYS) if (next[k] === '••••') next[k] = cfg[k];
