@@ -45,21 +45,20 @@
     <div class="box">
       <textarea id="input" rows="1" placeholder="Message Hermes…"></textarea>
       <div class="bar">
+        <span class="spacer"></span>
         <div class="model-pick">
-          <button type="button" id="modelBtn" class="pill"><span id="modelLabel">Default model</span> ▾</button>
-          <div id="usage" class="usage" hidden></div>
+          <button type="button" id="modelBtn" class="pill" title="Model and options"><span id="modelLabel">Default model</span><span id="modeSummary" class="mode-summary"></span><span class="caret">⌄</span></button>
           <div id="modelMenu" class="menu" hidden>
             <input id="modelSearch" placeholder="Search models…">
             <div id="modelList"></div>
+            <div id="modeControls" class="menu-sect mode-controls" hidden>
+              <label id="reasoningWrap" hidden title="How much the model reasons before it answers. More reasoning is slower and uses more of your allowance."><span>Reasoning</span><select id="reasoningMode" aria-label="Reasoning"></select></label>
+              <label id="speedWrap" hidden title="Fast and Ultrafast use a faster service tier, which can use more of your allowance."><span>Speed</span><select id="speedMode" aria-label="Speed"></select></label>
+            </div>
+            <div id="usage" class="menu-sect usage" hidden></div>
           </div>
         </div>
-        <div id="modeControls" class="mode-controls" hidden>
-          <label id="reasoningWrap" hidden title="How much the model reasons before it answers. More reasoning is slower and uses more of your allowance.">Reasoning <select id="reasoningMode" aria-label="Reasoning"></select></label>
-          <label id="speedWrap" hidden title="Fast and Ultrafast use a faster service tier, which can use more of your allowance.">Speed <select id="speedMode" aria-label="Speed"></select></label>
-        </div>
-        <span class="spacer"></span>
-        <span class="kbd">Enter to send · Shift+Enter for a new line</span>
-        <button id="sendBtn" class="send" type="submit" title="Send">↑</button>
+        <button id="sendBtn" class="send" type="submit" title="Send (Enter)">↑</button>
         <button id="stopBtn" class="send stop" type="button" title="Stop" hidden>■</button>
       </div>
     </div>

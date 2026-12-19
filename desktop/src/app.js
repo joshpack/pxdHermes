@@ -545,12 +545,21 @@ function renderModeControls() {
   for (const lv of speeds) sp.append(new Option(lv[0].toUpperCase() + lv.slice(1), lv));
   if (![...sp.options].some((o) => o.value === choice.speed)) choice.speed = '';
   sp.value = choice.speed;
+  renderModeSummary();
   $('reasoningWrap').hidden = !efforts.length;
   $('speedWrap').hidden = !speeds.length;
   $('modeControls').hidden = !efforts.length && !speeds.length;
 }
-$('reasoningMode').onchange = (e) => { modeChoice().reasoning = e.target.value; };
-$('speedMode').onchange = (e) => { modeChoice().speed = e.target.value; };
+$('reasoningMode').onchange = (e) => { modeChoice().reasoning = e.target.value; renderModeSummary(); };
+$('speedMode').onchange = (e) => { modeChoice().speed = e.target.value; renderModeSummary(); };
+// Non-default choices ride on the model button, e.g. "GPT-6.3 Astra · High · Fast".
+function renderModeSummary() {
+  const parts = [];
+  for (const id of ['reasoningMode', 'speedMode']) {
+    const sel = $(id); if (sel.value && sel.selectedOptions[0]) parts.push(id === 'reasoningMode' && sel.value === 'none' ? 'Reasoning off' : sel.selectedOptions[0].text);
+  }
+  $('modeSummary').textContent = parts.length ? ` · ${parts.join(' · ')}` : '';
+}
 // The gateway's model_options for this run; empty (nothing sent) when the model lacks the capability.
 function runModelOptions() {
   const caps = modeCaps(); const choice = modeChoice(); const out = {};
