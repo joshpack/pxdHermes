@@ -10,6 +10,7 @@ function start(port = 0, key = 'testkey') {
   const jobs = [{ id: 'j1', name: 'Daily check', prompt: 'check disk', schedule_display: 'every 1d', enabled: true }];
   const runs = new Map();
   const seen = [];
+  const lastRun = {};
 
   const server = http.createServer(async (req, res) => {
     seen.push({ method: req.method, url: req.url, headers: req.headers });
@@ -36,7 +37,8 @@ function start(port = 0, key = 'testkey') {
     }
     if ((m = p.match(/^\/api\/sessions\/([^/]+)\/messages$/))) { const id = decodeURIComponent(m[1]); if (!sessions.has(id)) return send(404, { error: { message: "Session not found" } }); return send(200, { object: "list", data: msgs.get(id) }); }
     if (p === '/v1/runs' && req.method === 'POST') {
-      const id = `run_${runs.size + 1}`; runs.set(id, { input: json.input, session_id: json.session_id, approved: null });
+      const id = `run_${runs.size + 1}`; runs.set(id, { input: json.input, session_id: json.session_id });
+      lastRun.body = json;
       return send(202, { run_id: id, status: 'started' });
     }
     if ((m = p.match(/^\/v1\/runs\/([^/]+)\/approval$/))) {
@@ -78,11 +80,16 @@ function start(port = 0, key = 'testkey') {
     if ((m = p.match(/^\/api\/jobs\/([^/]+)$/)) && req.method === 'DELETE') {
       const i = jobs.findIndex((x) => x.id === m[1]); jobs.splice(i, 1); return send(200, { ok: true });
     }
+    if (p === '/api/model/options') return send(200, { model: 'gpt-6.2-sol', provider: 'openai-codex', providers: [
+      { slug: 'openai-codex', name: 'ChatGPT or Codex Subscription', is_current: true, authenticated: true, models: ['gpt-6.2-sol', 'gpt-6.3-astra'] },
+      { slug: 'openrouter', name: 'OpenRouter', is_current: false, authenticated: true, models: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'locked/model'], unavailable_models: ['locked/model'] },
+      { slug: 'anthropic', name: 'Anthropic', authenticated: false, models: [] }] });
+    if (p === '/v1/capabilities') return send(200, { features: { run_approval_response: true, audio_api: false } });
     if (p === '/v1/skills') return send(200, [{ name: 'github', description: 'GitHub work', category: 'dev' }]);
     if (p === '/v1/toolsets') return send(200, [{ name: 'core', label: 'Core', description: 'Files and terminal', enabled: true }]);
     return send(404, { error: { message: `no route ${req.method} ${p}` } });
   });
-  return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok({ server, port: server.address().port, seen, jobs })));
+  return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok({ server, port: server.address().port, seen, jobs, lastRun })));
 }
 
 module.exports = { start };

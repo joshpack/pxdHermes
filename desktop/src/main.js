@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { api, streamRun } = require('./api');
@@ -41,8 +41,8 @@ const streams = new Map();
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1200, height: 800, minWidth: 760, minHeight: 500,
-    title: 'pxd Hermes', backgroundColor: '#14161a', autoHideMenuBar: true,
+    width: 1280, height: 840, minWidth: 820, minHeight: 500,
+    title: 'pxd Hermes', backgroundColor: '#1f1e1d', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -67,6 +67,26 @@ app.whenReady().then(() => {
     cfg = { ...cfg, ...next };
     saveCfg(cfg);
     return true;
+  });
+  // Background image: a chosen file is copied into the app's own folder and handed to the page as a data URL.
+  const customBg = () => fs.readdirSync(app.getPath('userData')).find((f) => f.startsWith('custom-bg.'));
+  const asDataUrl = (file) => {
+    const ext = path.extname(file).slice(1).toLowerCase();
+    const mime = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml' }[ext] || 'image/png';
+    return `data:${mime};base64,${fs.readFileSync(file).toString('base64')}`;
+  };
+  ipcMain.handle('bg:custom', () => { const f = customBg(); return f ? asDataUrl(path.join(app.getPath('userData'), f)) : null; });
+  ipcMain.handle('bg:pick', async () => {
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Choose a background image', properties: ['openFile'],
+      filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg'] }],
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    const src = res.filePaths[0];
+    const old = customBg(); if (old) fs.rmSync(path.join(app.getPath('userData'), old), { force: true });
+    const dest = path.join(app.getPath('userData'), `custom-bg${path.extname(src).toLowerCase()}`);
+    fs.copyFileSync(src, dest);
+    return asDataUrl(dest);
   });
   ipcMain.handle('api', async (_e, name, ...args) => {
     if (!api[name]) throw new Error(`unknown call ${name}`);

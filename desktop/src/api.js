@@ -66,7 +66,8 @@ const api = {
   renameSession: (c, id, title) => call(c, 'PATCH', `/api/sessions/${encodeURIComponent(id)}`, { title }),
   deleteSession: (c, id) => call(c, 'DELETE', `/api/sessions/${encodeURIComponent(id)}`),
   messages: (c, id) => call(c, 'GET', `/api/sessions/${encodeURIComponent(id)}/messages`),
-  startRun: (c, sessionId, input) => call(c, 'POST', '/v1/runs', { input, session_id: sessionId }),
+  startRun: (c, sessionId, input, model) => call(c, 'POST', '/v1/runs',
+    { input, session_id: sessionId, ...(model?.model ? { model: model.model, provider: model.provider } : {}) }),
   stopRun: (c, runId) => call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {}),
   approve: (c, runId, choice, requestId) =>
     call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/approval`,
@@ -78,6 +79,7 @@ const api = {
   skills: (c) => call(c, 'GET', '/v1/skills'),
   toolsets: (c) => call(c, 'GET', '/v1/toolsets'),
   models: (c) => call(c, 'GET', '/api/model/options'),
+  capabilities2: (c) => call(c, 'GET', '/v1/capabilities'),
 };
 
 module.exports = { api, streamRun, makeSseParser, headers };

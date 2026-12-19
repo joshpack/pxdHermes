@@ -2,64 +2,98 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
 <title>pxd Hermes</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<nav id="rail">
-  <div class="brand">pxd Hermes</div>
-  <button data-tab="chat" class="tab active">Chat</button>
-  <button data-tab="jobs" class="tab">Jobs</button>
-  <button data-tab="skills" class="tab">Skills</button>
-  <button data-tab="settings" class="tab">Settings</button>
-  <div id="conn" class="conn">Not connected</div>
-</nav>
+<div id="bgLayer"></div>
+
+<aside id="sidebar">
+  <div class="brand"><span class="logo">☤</span> pxd Hermes</div>
+  <button id="newChat" class="new-chat"><span>＋</span> New chat</button>
+  <nav>
+    <button data-tab="chat" class="tab active"><span class="ic">💬</span>Chats</button>
+    <button data-tab="jobs" class="tab"><span class="ic">⏱</span>Jobs</button>
+    <button data-tab="reference" class="tab"><span class="ic">📖</span>Reference</button>
+    <button data-tab="settings" class="tab"><span class="ic">⚙</span>Settings</button>
+  </nav>
+  <div class="section-label">Recent</div>
+  <ul id="sessionList"></ul>
+  <div id="conn" class="conn"><span class="dot"></span><span class="txt">Not connected</span></div>
+</aside>
 
 <section id="chat" class="page active">
-  <aside id="sessions">
-    <button id="newChat" class="primary">New chat</button>
-    <ul id="sessionList"></ul>
-  </aside>
-  <main id="conv">
-    <header id="convHead"><span id="convTitle">No chat selected</span>
-      <span class="actions"><button id="renameBtn">Rename</button><button id="deleteBtn" class="danger">Delete</button></span>
-    </header>
+  <header id="convHead">
+    <span id="convTitle">New chat</span>
+    <span class="actions"><button id="renameBtn" class="ghost">Rename</button><button id="deleteBtn" class="ghost danger">Delete</button></span>
+  </header>
+  <div id="scroller">
+    <div id="welcome">
+      <h1>What should Hermes work on?</h1>
+      <p>Ask anything. Hermes runs on your server and asks before doing anything risky.</p>
+    </div>
     <div id="messages"></div>
-    <form id="composer">
-      <textarea id="input" rows="3" placeholder="Message Hermes  (Enter to send, Shift+Enter for a new line)"></textarea>
-      <button id="sendBtn" class="primary" type="submit">Send</button>
-      <button id="stopBtn" type="button" hidden>Stop</button>
+  </div>
+  <form id="composer">
+    <div class="box">
+      <textarea id="input" rows="1" placeholder="Message Hermes…"></textarea>
+      <div class="bar">
+        <div class="model-pick">
+          <button type="button" id="modelBtn" class="pill"><span id="modelLabel">Default model</span> ▾</button>
+          <div id="modelMenu" class="menu" hidden>
+            <input id="modelSearch" placeholder="Search models…">
+            <div id="modelList"></div>
+          </div>
+        </div>
+        <span class="spacer"></span>
+        <span class="kbd">Enter to send · Shift+Enter for a new line</span>
+        <button id="sendBtn" class="send" type="submit" title="Send">↑</button>
+        <button id="stopBtn" class="send stop" type="button" title="Stop" hidden>■</button>
+      </div>
+    </div>
+  </form>
+</section>
+
+<section id="jobs" class="page scroll">
+  <div class="col">
+    <h2>Scheduled jobs <button id="refreshJobs" class="ghost">Refresh</button></h2>
+    <form id="jobForm" class="card">
+      <div class="row2"><input id="jobName" placeholder="Name" required><input id="jobSchedule" placeholder="Schedule, e.g. every 1h or 0 9 * * *" required></div>
+      <textarea id="jobPrompt" rows="2" placeholder="What should Hermes do?" required></textarea>
+      <div><button class="primary" type="submit">Add job</button></div>
     </form>
-  </main>
+    <div id="jobList"></div>
+  </div>
 </section>
 
-<section id="jobs" class="page">
-  <h2>Scheduled jobs <button id="refreshJobs">Refresh</button></h2>
-  <form id="jobForm" class="card">
-    <input id="jobName" placeholder="Name" required>
-    <input id="jobSchedule" placeholder="Schedule, e.g. every 1h or 0 9 * * *" required>
-    <textarea id="jobPrompt" rows="2" placeholder="What should Hermes do?" required></textarea>
-    <button class="primary" type="submit">Add job</button>
-  </form>
-  <div id="jobList"></div>
+<section id="reference" class="page scroll">
+  <div class="col">
+    <h2>Hermes reference <button id="refreshRef" class="ghost">Refresh</button></h2>
+    <input id="refSearch" class="search" placeholder="Filter everything on this page…">
+    <div id="refBody"></div>
+  </div>
 </section>
 
-<section id="skills" class="page">
-  <h2>Skills and toolsets <button id="refreshSkills">Refresh</button></h2>
-  <div id="skillList"></div>
-</section>
-
-<section id="settings" class="page">
-  <h2>Connection</h2>
-  <form id="cfgForm" class="card">
-    <label>Server address<input id="baseUrl" placeholder="https://hermes.example.com or http://hermes.local:8642"></label>
-    <label>Hermes API key<input id="apiKey" type="password" autocomplete="off"></label>
-    <label>Cloudflare Access client ID <small>(only for a Cloudflare address)</small><input id="cfClientId" autocomplete="off"></label>
-    <label>Cloudflare Access client secret<input id="cfClientSecret" type="password" autocomplete="off"></label>
-    <div><button class="primary" type="submit">Save and test</button> <span id="cfgStatus"></span></div>
-  </form>
-  <p class="hint">Keys are stored encrypted with Windows' own protection for your account.</p>
+<section id="settings" class="page scroll">
+  <div class="col">
+    <h2>Appearance</h2>
+    <div class="card">
+      <div class="label">Background</div>
+      <div id="bgGrid" class="bg-grid"></div>
+      <label class="slider">Background strength <input id="bgOpacity" type="range" min="0" max="100" step="1"><span id="bgOpacityVal"></span></label>
+      <label class="slider">Panel see-through <input id="glass" type="range" min="40" max="100" step="1"><span id="glassVal"></span></label>
+    </div>
+    <h2>Connection</h2>
+    <form id="cfgForm" class="card">
+      <label>Server address<input id="baseUrl" placeholder="https://hermes.example.com or http://hermes.local:8642"></label>
+      <label>Hermes API key<input id="apiKey" type="password" autocomplete="off"></label>
+      <label>Cloudflare Access client ID <small>(only for a Cloudflare address)</small><input id="cfClientId" autocomplete="off"></label>
+      <label>Cloudflare Access client secret<input id="cfClientSecret" type="password" autocomplete="off"></label>
+      <div><button class="primary" type="submit">Save and test</button> <span id="cfgStatus"></span></div>
+      <p class="hint">Keys are stored encrypted with Windows' own protection for your account.</p>
+    </form>
+  </div>
 </section>
 <script src="app.js"></script>
 </body>
