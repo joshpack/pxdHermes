@@ -305,6 +305,40 @@ $('deleteBtn').onclick = async () => {
 };
 
 // ---------- model picker ----------
+// Turns ids like "openai/gpt-6.2-sol-900k" into "GPT-6.2 Sol 900K".
+const BRANDS = { gpt: 'GPT', claude: 'Claude', gemini: 'Gemini', gemma: 'Gemma', grok: 'Grok', deepseek: 'DeepSeek', qwen: 'Qwen', kimi: 'Kimi',
+  glm: 'GLM', minimax: 'MiniMax', mimo: 'MiMo', llama: 'Llama', oss: 'OSS', nemotron: 'Nemotron', nvidia: 'NVIDIA', phi: 'Phi', lfm: 'LFM',
+  vl: 'VL', it: 'IT', rl: 'RL', ui: 'UI', tars: 'TARS', hy: 'Hy', r1: 'R1', bf16: 'BF16', fp8: 'FP8', mopd: 'MOPD', tng: 'TNG' };
+const VENDORS = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', 'x-ai': 'xAI', deepseek: 'DeepSeek', 'deepseek-ai': 'DeepSeek', qwen: 'Qwen',
+  moonshotai: 'Moonshot', minimax: 'MiniMax', minimaxai: 'MiniMax', 'z-ai': 'Zhipu', 'zai-org': 'Zhipu', xiaomi: 'Xiaomi', xiaomimimo: 'Xiaomi', nvidia: 'NVIDIA',
+  meta: 'Meta', 'meta-llama': 'Meta', mistralai: 'Mistral', openrouter: 'OpenRouter' };
+function prettyModel(id) {
+  if (!id) return '';
+  let name = String(id); let vendor = '';
+  const slash = name.lastIndexOf('/');
+  if (slash >= 0) { vendor = name.slice(0, slash); name = name.slice(slash + 1); }
+  let free = false;
+  if (/:free$/i.test(name)) { free = true; name = name.replace(/:free$/i, ''); }
+  const words = [];
+  for (const raw of name.split(/[-_ ]+/).filter(Boolean)) {
+    const low = raw.toLowerCase();
+    const m = low.match(/^([a-z]+)(\d[\d.]*)$/); // qwen3.8, k3, v4.1
+    if (BRANDS[low]) words.push(BRANDS[low]);
+    else if (/^\d[\d.]*$/.test(low)) words.push(low); // version
+    else if (/^\d+(\.\d+)?[kmbt]$/.test(low)) words.push(low.toUpperCase()); // 900k, 120b
+    else if (/^a\d+b$/.test(low)) words.push(low.toUpperCase()); // a12b
+    else if (m && BRANDS[m[1]]) words.push(`${BRANDS[m[1]]} ${m[2]}`);
+    else if (m && m[1].length <= 2) words.push(low.toUpperCase()); // k3, v4.1, m3
+    else if (m) words.push(m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2]);
+    else if (raw !== low) words.push(raw); // already has its own capitals
+    else words.push(low[0].toUpperCase() + low.slice(1));
+  }
+  // GPT reads best as "GPT-6.2"
+  let out = words.join(' ').replace(/^GPT (\d)/, 'GPT-$1').replace(/^GPT OSS/, 'GPT-OSS');
+  if (free) out += ' (free)';
+  return { name: out, vendor: VENDORS[vendor.toLowerCase()] || vendor };
+}
+const modelName = (id) => prettyModel(id).name || id;
 function availableModels() {
   const groups = [];
   for (const p of modelOptions?.providers || []) {
@@ -318,9 +352,9 @@ function availableModels() {
 }
 
 function modelLabel() {
-  if (cfg.model?.model) return cfg.model.model;
+  if (cfg.model?.model) return modelName(cfg.model.model);
   const d = modelOptions?.model;
-  return d ? `Default · ${d}` : 'Default model';
+  return d ? `Default · ${modelName(d)}` : 'Default model';
 }
 
 async function loadModels() {
@@ -332,16 +366,19 @@ function renderModelMenu() {
   const q = $('modelSearch').value.trim().toLowerCase();
   const list = $('modelList'); list.replaceChildren();
   const def = el('div', `opt${!cfg.model?.model ? ' sel' : ''}`);
-  def.append(el('span', null, 'Default'), el('small', null, modelOptions?.model ? `${modelOptions.model} · ${modelOptions.provider}` : 'server setting'));
+  def.append(el('span', null, 'Default'), el('small', null, modelOptions?.model ? `${modelName(modelOptions.model)} · ${modelOptions.provider}` : 'server setting'));
   def.onclick = () => chooseModel(null);
   if (!q) list.append(def);
   for (const g of availableModels()) {
-    const ms = g.models.filter((m) => !q || m.toLowerCase().includes(q) || g.name.toLowerCase().includes(q));
+    const ms = g.models.filter((m) => !q || m.toLowerCase().includes(q) || modelName(m).toLowerCase().includes(q) || g.name.toLowerCase().includes(q));
     if (!ms.length) continue;
     list.append(el('div', 'grp', `${g.name}${g.current ? ' · current' : ''}`));
     for (const m of ms) {
       const o = el('div', `opt${cfg.model?.model === m && cfg.model?.provider === g.provider ? ' sel' : ''}`);
-      o.append(el('span', null, m));
+      const pm = prettyModel(m);
+      o.append(el('span', null, pm.name));
+      if (pm.vendor) o.append(el('small', null, pm.vendor));
+      o.title = m;
       o.onclick = () => chooseModel({ provider: g.provider, model: m });
       list.append(o);
     }
@@ -512,12 +549,12 @@ async function loadReference() {
   if (!models.error) modelOptions = models;
   body.replaceChildren();
   const now = el('div', 'card');
-  now.append(el('div', 'label', 'Server default model'), el('b', null, models.error ? models.error : `${models.model} · ${models.provider}`));
-  now.append(el('div', 'label', `This app sends: ${cfg.model?.model ? `${cfg.model.model} · ${cfg.model.provider}` : 'the server default'}`));
+  now.append(el('div', 'label', 'Server default model'), el('b', null, models.error ? models.error : `${modelName(models.model)} · ${models.provider}`));
+  now.append(el('div', 'label', `This app sends: ${cfg.model?.model ? `${modelName(cfg.model.model)} · ${cfg.model.provider}` : 'the server default'}`));
   body.append(now);
   for (const g of availableModels()) {
     body.append(refSection(`Models · ${g.name}${g.current ? ' (current)' : ''}`, g.models.map((m) => ({
-      name: m, onclick: () => { chooseModel({ provider: g.provider, model: m }); loadReference(); },
+      name: modelName(m), desc: m, onclick: () => { chooseModel({ provider: g.provider, model: m }); loadReference(); },
     }))));
   }
   const ts = toolsets.data || (Array.isArray(toolsets) ? toolsets : []);

@@ -12,6 +12,7 @@ const SECRET_KEYS = ['apiKey', 'cfClientSecret'];
 
 function loadCfg() {
   // Test hook: a plain JSON settings file, never written back.
+  if (process.env.PXD_HERMES_TEST_CFG) console.error('pxd Hermes: using test settings');
   if (process.env.PXD_HERMES_TEST_CFG) return JSON.parse(fs.readFileSync(process.env.PXD_HERMES_TEST_CFG, 'utf8'));
   try {
     const raw = JSON.parse(fs.readFileSync(cfgFile(), 'utf8'));
@@ -21,7 +22,8 @@ function loadCfg() {
       }
     }
     return { baseUrl: '', apiKey: '', cfClientId: '', cfClientSecret: '', ...raw };
-  } catch {
+  } catch (e) {
+    console.error('pxd Hermes: could not read settings:', e.message);
     return { baseUrl: '', apiKey: '', cfClientId: '', cfClientSecret: '' };
   }
 }
