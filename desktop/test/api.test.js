@@ -30,7 +30,7 @@ test('full chat flow against mock Hermes', async () => {
       if (ev.event === 'approval.request') api.approve(cfg, run.run_id, 'once', ev.request_id);
     });
     const names = events.map((e) => e.event);
-    assert.deepStrictEqual(names, ['run.started', 'message.delta', 'message.delta', 'tool.started',
+    assert.deepStrictEqual(names, ['run.started', 'message.delta', 'message.delta', 'tool.started', 'tool.completed', 'subagent.start', 'subagent.complete', 'tool.started',
       'approval.request', 'approval.responded', 'tool.completed', 'run.completed']);
     assert.ok(events.at(-1).output.startsWith('Done (once).'));
     assert.strictEqual((await api.messages(cfg, s.id)).data.length, 2);

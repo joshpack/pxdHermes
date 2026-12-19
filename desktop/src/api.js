@@ -69,9 +69,29 @@ const api = {
   startRun: (c, sessionId, input, model) => call(c, 'POST', '/v1/runs',
     { input, session_id: sessionId, ...(model?.model ? { model: model.model, provider: model.provider } : {}) }),
   stopRun: (c, runId) => call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {}),
-  approve: (c, runId, choice, requestId) =>
-    call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/approval`,
-      requestId ? { choice, request_id: requestId } : { choice }),
+  approve: async (c, runId, choice, requestId) => {
+    // Match the live Hermes approval.respond contract; never infer a choice.
+    if (!['once', 'session', 'always', 'deny'].includes(choice)) {
+      throw new Error('Unsupported approval choice');
+    }
+    if (typeof requestId !== 'string' || !requestId.trim()) {
+      throw new Error('Approval request id is required');
+    }
+    const path = `/v1/runs/${encodeURIComponent(runId)}`;
+    const projection = await call(c, 'GET', path);
+    const controls = projection?.pending_controls;
+    if (projection?.run_id !== runId || !Array.isArray(controls) || !Number.isSafeInteger(projection.execution_generation) || projection.execution_generation < 1) {
+      throw new Error('Run projection is missing or mismatches approval authority metadata');
+    }
+    const pending = controls.find((control) => control?.kind === 'approval'
+      && (control.prompt_id === requestId || control.request_id === requestId));
+    if (!pending) throw new Error('Approval request is not pending for this run');
+    if (!Array.isArray(pending.choices) || !pending.choices.includes(choice)) {
+      throw new Error('Approval choice is not offered for this request');
+    }
+    return call(c, 'POST', `${path}/approval`,
+      { choice, request_id: requestId, execution_generation: projection.execution_generation });
+  },
   listJobs: (c) => call(c, 'GET', '/api/jobs?include_disabled=true'),
   createJob: (c, job) => call(c, 'POST', '/api/jobs', job),
   jobAction: (c, id, action) => call(c, 'POST', `/api/jobs/${encodeURIComponent(id)}/${action}`, {}),

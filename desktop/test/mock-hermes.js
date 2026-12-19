@@ -41,8 +41,14 @@ function start(port = 0, key = 'testkey') {
       lastRun.body = json;
       return send(202, { run_id: id, status: 'started' });
     }
+    if (req.method === "GET" && (m = p.match(/^\/v1\/runs\/([^/]+)$/))) {
+      const r = runs.get(m[1]); if (!r) return send(404, { error: { message: "no run" } });
+      return send(200, { run_id: m[1], status: "running", execution_generation: 1,
+        pending_controls: r.waiting ? [{ kind: "approval", request_id: "req1", prompt_id: "req1", choices: ["once", "session", "always", "deny"] }] : [] });
+    }
     if ((m = p.match(/^\/v1\/runs\/([^/]+)\/approval$/))) {
       const r = runs.get(m[1]); if (!r?.waiting) return send(409, { error: { message: 'Run has no pending approval' } });
+      if (json.execution_generation !== 1 || json.request_id !== "req1") return send(409, { error: { message: "stale" } });
       r.waiting(json.choice); return send(200, { object: 'hermes.run.approval_response', run_id: m[1], choice: json.choice, resolved: 1 });
     }
     if ((m = p.match(/^\/v1\/runs\/([^/]+)\/stop$/))) { const r = runs.get(m[1]); if (r) r.stopped = true; return send(200, { status: 'stopping' }); }
@@ -54,6 +60,12 @@ function start(port = 0, key = 'testkey') {
       const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
       ev('run.started');
       for (const d of ['Let me ', 'check.']) { ev('message.delta', { delta: d }); await wait(20); }
+      ev("tool.started", { tool: "skill_view", preview: "github-pr-workflow", tool_call_id: "c1" });
+      await wait(20);
+      ev("tool.completed", { tool: "skill_view", duration: 0.2, error: false, preview: "skill text", tool_call_id: "c1" });
+      ev("subagent.start", { goal: "Check the test logs", task_count: 2, task_index: 0, subagent_id: "s1", model: "gpt-6.2-sol" });
+      await wait(20);
+      ev("subagent.complete", { subagent_id: "s1", status: "completed", tool_count: 3, duration_seconds: 4.2, summary: "Logs are clean." });
       ev('tool.started', { tool: 'terminal', preview: 'rm -rf /tmp/x' });
       res.write(': keepalive\n\n');
       const choice = await new Promise((ok) => {
@@ -81,7 +93,7 @@ function start(port = 0, key = 'testkey') {
       const i = jobs.findIndex((x) => x.id === m[1]); jobs.splice(i, 1); return send(200, { ok: true });
     }
     if (p === '/api/model/options') return send(200, { model: 'gpt-6.2-sol', provider: 'openai-codex', providers: [
-      { slug: 'openai-codex', name: 'ChatGPT or Codex Subscription', is_current: true, authenticated: true, models: ['gpt-6.2-sol', 'gpt-6.3-astra'] },
+      { slug: 'openai-codex', name: 'ChatGPT or Codex Subscription', is_current: true, authenticated: true, models: ['gpt-6.2-sol', 'gpt-6.3-astra'], usage: { windows: [{ label: 'Session', used_percent: 6, resets_at: new Date(Date.now() + 3 * 3600e3).toISOString(), scope: 'account' }, { label: 'Weekly', used_percent: 85, resets_at: new Date(Date.now() + 5 * 86400e3).toISOString(), scope: 'account' }] } },
       { slug: 'openrouter', name: 'OpenRouter', is_current: false, authenticated: true, models: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'locked/model'], unavailable_models: ['locked/model'] },
       { slug: 'anthropic', name: 'Anthropic', authenticated: false, models: [] }] });
     if (p === '/v1/capabilities') return send(200, { features: { run_approval_response: true, audio_api: false } });

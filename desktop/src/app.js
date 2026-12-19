@@ -5,7 +5,12 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 
 let cfg = {};
 let current = null;      // selected session id
+let currentSource = null; // where that chat was started (only api_server chats accept messages from this app)
+const SOURCE_NAMES = { telegram: 'Telegram', cron: 'Scheduled job', oneshot: 'One-off run', local: 'Terminal', cli: 'Terminal', discord: 'Discord', slack: 'Slack' };
+const sourceName = (src) => SOURCE_NAMES[src] || src;
+const readOnly = (src) => !!src && src !== 'api_server';
 let activeRun = null;    // { runId, bubble, text, tools }
+let sending = false;     // latch duplicate submits while startRun is pending
 let modelOptions = null; // /api/model/options result
 
 const BACKGROUNDS = [
@@ -164,9 +169,11 @@ async function loadSessions() {
       if (s.hidden) continue;
       const name = s.title || s.preview || s.id;
       const li = el('li', s.id === current ? 'sel' : '', name);
+      sessionModels[s.id] = s.model || '';
+      if (readOnly(s.source)) li.append(el('span', 'src', sourceName(s.source)));
       li.dataset.search = `${name} ${s.preview || ''}`.toLowerCase();
       li.title = `${name}\n${s.source || ''} · ${s.message_count ?? 0} messages`;
-      li.onclick = () => { showTab('chat'); openSession(s.id, name); };
+      li.onclick = () => { showTab('chat'); openSession(s.id, name, s.source); };
       list.append(li);
     }
     filterChats();
@@ -213,14 +220,20 @@ document.addEventListener('keydown', (e) => {
 
 function newChat() {
   if (activeRun) return;
-  current = null;
+  current = null; currentSource = null; $('roNote').hidden = true;
   $('convTitle').textContent = 'New chat';
   $('messages').replaceChildren(); setWelcome();
   showTab('chat'); loadSessions(); $('input').focus();
 }
 
-async function openSession(id, title) {
-  current = id;
+let sessionModels = {};
+let histGroup = null;
+async function openSession(id, title, source) {
+  histGroup = null;
+  const sessionModel = sessionModels[id] || '';
+  current = id; currentSource = source || null;
+  $('roNote').hidden = !readOnly(currentSource);
+  $('roNote').textContent = readOnly(currentSource) ? `This chat came from ${sourceName(currentSource)}, so Hermes keeps it read-only here. Sending a message starts a new chat.` : '';
   $('convTitle').textContent = title || id;
   const box = $('messages'); box.replaceChildren();
   loadSessions();
@@ -229,8 +242,16 @@ async function openSession(id, title) {
     for (const m of res.data || []) {
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const t = textOf(m.content);
-      if (t) addMsg(m.role, t, m.timestamp);
-      for (const tc of m.tool_calls || []) addTool(tc.function?.name || tc.name || 'tool', '', false, true);
+      if (t) addMsg(m.role, t, m.timestamp, m.role === 'assistant' ? (m.model || sessionModel) : undefined);
+      if ((m.tool_calls || []).length) {
+        const g = histGroup && histGroup.isConnected && histGroup === $('messages').lastElementChild ? histGroup : (histGroup = activityGroup(null));
+        g._parts.history = true; g._parts.done = true;
+        for (const tc of m.tool_calls) {
+          const name = tc.function?.name || tc.name || 'tool';
+          let args = ''; try { const a = JSON.parse(tc.function?.arguments || '{}'); args = a.name || a.command || a.path || a.query || a.url || a.goal || ''; } catch { /* plain */ }
+          const row = addStep(g, name, typeof args === 'string' ? args : ''); finishStep(g, row, false);
+        }
+      }
     }
   } catch (e) { box.append(el('div', 'error', e.message)); }
   setWelcome(); scroll();
@@ -244,13 +265,16 @@ function copyText(text, btn) {
   });
 }
 
-function addMsg(role, text, when) {
+function addMsg(role, text, when, model) {
   const turn = el('div', `turn ${role}`);
   const d = el('div', `msg ${role}`);
   if (role === 'assistant') renderMarkdown(d, text); else { renderText(d, text); d._raw = String(text || ''); }
   const bar = el('div', 'msg-bar');
   const t = when ? new Date(typeof when === 'number' ? when * 1000 : when) : new Date();
   bar.append(el('span', 'msg-time', t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })));
+  if (role === 'assistant' && typeof model === 'string' && model.trim()) {
+    const pill = el('span', 'model-pill', modelName(model)); pill.title = model; pill.setAttribute('aria-label', `Model: ${modelName(model)}`); bar.append(pill);
+  }
   const copy = el('button', 'mini', 'Copy'); copy.title = 'Copy this message';
   copy.onclick = () => copyText(d._raw, copy); bar.append(copy);
   if (role === 'user') {
@@ -272,6 +296,111 @@ function retryFrom(turn) {
   const text = p?.querySelector('.msg')?._raw;
   if (!text) return;
   $('input').value = text; $('composer').requestSubmit();
+}
+
+// ---------- activity: tool calls and subagents, grouped and in plain words ----------
+const TOOL_LABELS = {
+  skill_view: 'Read skill', skills_list: 'Listed skills', skill_manage: 'Updated a skill',
+  terminal: 'Ran a command', process: 'Checked a process', execute_code: 'Ran code',
+  read_file: 'Read file', write_file: 'Wrote file', patch: 'Edited file', search_files: 'Searched files',
+  web_search: 'Searched the web', web_extract: 'Read a web page', browser_navigate: 'Opened a page',
+  browser_snapshot: 'Looked at the page', browser_click: 'Clicked on the page', browser_type: 'Typed on the page',
+  browser_vision: 'Looked at the page', vision_analyze: 'Looked at an image', image_generate: 'Made an image',
+  memory: 'Updated memory', session_search: 'Searched past chats', todo: 'Updated its plan',
+  clarify: 'Asked a question', delegate_task: 'Handed work to subagents', cronjob: 'Managed a scheduled job',
+  send_message: 'Sent a message', text_to_speech: 'Made audio',
+};
+function toolLabel(name) {
+  if (TOOL_LABELS[name]) return TOOL_LABELS[name];
+  if (/^mcp_/.test(name)) return `Used ${name.replace(/^mcp_/, '').replace(/_/g, ' ')}`;
+  const t = String(name || 'tool').replace(/[_-]+/g, ' ');
+  return t[0].toUpperCase() + t.slice(1);
+}
+function shortDetail(preview) {
+  const p = String(preview || '').replace(/\s+/g, ' ').trim();
+  return p.length > 90 ? `${p.slice(0, 87)}…` : p;
+}
+
+// One collapsible block per run of activity between pieces of reply text.
+function activityGroup(r) {
+  if (r && r.group && r.group.isConnected) return r.group;
+  const g = el('div', 'activity');
+  const det = el('details'); const sum = el('summary');
+  const icon = el('span', 'spin'); const title = el('span', 'act-title', 'Working…'); const last = el('span', 'act-last');
+  sum.append(icon, title, last); det.append(sum);
+  const list = el('div', 'act-list'); det.append(list); g.append(det);
+  g._parts = { icon, title, last, list, count: 0, errors: 0, started: Date.now(), done: false };
+  $('messages').append(g); setWelcome();
+  if (r) r.group = g;
+  return g;
+}
+function updateGroup(g) {
+  const p = g._parts;
+  const steps = `${p.count} step${p.count === 1 ? '' : 's'}`;
+  if (p.done) {
+    p.icon.className = p.errors ? 'act-err' : 'act-ok'; p.icon.textContent = p.errors ? '!' : '✓';
+    const secs = Math.max(1, Math.round((Date.now() - p.started) / 1000));
+    p.title.textContent = `Worked through ${steps}${p.errors ? ` · ${p.errors} had problems` : ''}`;
+    p.last.textContent = p.history ? '' : `· ${secs}s`;
+  } else {
+    p.title.textContent = `Working… ${steps}`;
+  }
+}
+function closeGroup(r) {
+  const g = r?.group; if (!g || !g._parts) return;
+  g._parts.done = true; g.querySelectorAll('.act-step .spin').forEach((x) => { x.className = 'act-ok'; x.textContent = '✓'; });
+  updateGroup(g); r.group = null;
+}
+function addStep(g, name, preview) {
+  const p = g._parts;
+  const row = el('div', 'act-step');
+  const state = el('span', 'spin');
+  const label = el('span', 'act-label', toolLabel(name));
+  const det = shortDetail(preview);
+  row.append(state, label);
+  if (det) row.append(el('span', 'act-detail', det));
+  row.title = name;
+  row._state = state; row._name = name;
+  p.list.append(row); p.count += 1;
+  p.last.textContent = det ? `· ${toolLabel(name)}: ${det}` : `· ${toolLabel(name)}`;
+  updateGroup(g);
+  return row;
+}
+function finishStep(g, row, isErr, preview, duration) {
+  if (!row) return;
+  row._state.className = isErr ? 'act-err' : 'act-ok'; row._state.textContent = isErr ? '✕' : '✓';
+  if (isErr) { row.classList.add('err'); g._parts.errors += 1; }
+  if (duration) row.append(el('span', 'act-time', `${duration < 1 ? '<1' : Math.round(duration)}s`));
+  if (preview && preview.trim()) {
+    const more = el('details', 'act-result'); more.append(el('summary', null, 'Result'), el('pre', null, preview)); row.after(more);
+  }
+  updateGroup(g);
+}
+function addSubagent(g, ev) {
+  const card = el('div', 'subagent');
+  const head = el('div', 'sub-head');
+  const state = el('span', 'spin');
+  head.append(state, el('b', null, `Subagent${ev.task_count > 1 ? ` ${(ev.task_index ?? 0) + 1} of ${ev.task_count}` : ''}`));
+  if (ev.model) { const pill = el('span', 'model-pill', modelName(ev.model)); pill.title = ev.model; head.append(pill); }
+  card.append(head, el('div', 'sub-goal', ev.goal || ev.preview || 'Working on part of the task'));
+  const foot = el('div', 'sub-foot'); card.append(foot);
+  card._state = state; card._foot = foot;
+  g._parts.list.append(card); g._parts.count += 1;
+  g._parts.last.textContent = `· Subagent: ${shortDetail(ev.goal || ev.preview || '')}`;
+  updateGroup(g);
+  return card;
+}
+function finishSubagent(card, ev) {
+  if (!card) return;
+  const ok = !ev.status || /^(ok|success|completed|done)$/i.test(ev.status);
+  card._state.className = ok ? 'act-ok' : 'act-err'; card._state.textContent = ok ? '✓' : '✕';
+  const bits = [];
+  if (ev.status && !ok) bits.push(ev.status);
+  if (ev.tool_count != null) bits.push(`${ev.tool_count} tool${ev.tool_count === 1 ? '' : 's'}`);
+  if (ev.duration_seconds != null) bits.push(`${Math.round(ev.duration_seconds)}s`);
+  if (ev.cost_usd) bits.push(`${Number(ev.cost_usd).toFixed(3)}`);
+  card._foot.textContent = bits.join(' · ');
+  if (ev.summary) { const sm = el('details', 'act-result'); sm.append(el('summary', null, 'What it found'), el('div', 'sub-summary', ev.summary)); card.append(sm); }
 }
 
 function addTool(name, preview, isErr, done) {
@@ -360,7 +489,46 @@ function modelLabel() {
 async function loadModels() {
   try { modelOptions = await H.call('models'); } catch { modelOptions = null; }
   $('modelLabel').textContent = modelLabel();
+  renderUsage();
 }
+
+// ---------- plan usage (session and weekly limits, e.g. a ChatGPT subscription) ----------
+const USAGE_WARN = 80;
+function resetText(iso) {
+  if (!iso) return '';
+  const t = new Date(iso); const mins = Math.round((t - Date.now()) / 60000);
+  if (mins <= 0) return 'resets now';
+  if (mins < 60) return `resets in ${mins} min`;
+  if (mins < 24 * 60) return `resets in ${Math.floor(mins / 60)}h ${mins % 60}m`;
+  return `resets ${t.toLocaleDateString([], { weekday: 'short' })} ${t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+}
+function usageLevel(p) { return p >= 100 ? 'full' : p >= USAGE_WARN ? 'red' : p >= 50 ? 'yellow' : 'green'; }
+function renderUsage() {
+  const box = $('usage'); const warn = $('usageWarn');
+  const slug = cfg.model?.provider || modelOptions?.provider;
+  const prov = (modelOptions?.providers || []).find((p) => p.slug === slug);
+  const windows = (prov?.usage?.windows || []).filter((w) => typeof w.used_percent === 'number' && w.resets_at);
+  box.replaceChildren();
+  if (!windows.length) { box.hidden = true; warn.hidden = true; return; }
+  box.hidden = false;
+  const tips = [];
+  for (const w of windows) {
+    const pct = Math.max(0, Math.min(100, Math.round(w.used_percent)));
+    const label = /session/i.test(w.label) ? '5h' : /week/i.test(w.label) ? 'Week' : w.label;
+    const item = el('div', `usage-item ${usageLevel(pct)}`);
+    const bar = el('span', 'usage-bar'); const fill = el('span', 'usage-fill'); fill.style.width = `${pct}%`; bar.append(fill);
+    item.append(el('span', 'usage-lbl', label), bar, el('span', 'usage-pct', `${pct}%`));
+    item.title = `${prov.name} · ${w.label}: ${pct}% used, ${resetText(w.resets_at)}`;
+    box.append(item);
+    if (pct >= USAGE_WARN) tips.push({ pct, text: `${pct >= 100 ? 'You have reached' : `You've used ${pct}% of`} your ${w.label.toLowerCase()} limit on ${prov.name}. It ${resetText(w.resets_at)}.` });
+  }
+  tips.sort((a, b) => b.pct - a.pct);
+  warn.hidden = !tips.length;
+  warn.className = `usage-warn${tips[0]?.pct >= 100 ? ' full' : ''}`;
+  warn.textContent = tips.map((t) => t.text).join(' ');
+}
+setInterval(() => { if (!activeRun) loadModels(); }, 5 * 60 * 1000);
+setInterval(renderUsage, 60 * 1000);
 
 function renderModelMenu() {
   const q = $('modelSearch').value.trim().toLowerCase();
@@ -388,7 +556,7 @@ function renderModelMenu() {
 
 function chooseModel(m) {
   cfg.model = m; H.setCfg({ model: m });
-  $('modelLabel').textContent = modelLabel();
+  $('modelLabel').textContent = modelLabel(); renderUsage();
   $('modelMenu').hidden = true;
 }
 
@@ -418,22 +586,30 @@ input.addEventListener('keydown', (e) => {
 $('composer').onsubmit = async (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text || activeRun) return;
+  if (!text || activeRun || sending) return;
+  sending = true;
+  const thinking = el('div', 'thinking', 'Thinking…'); thinking.setAttribute('role', 'status'); thinking.setAttribute('aria-live', 'polite');
   try {
+    if (current && readOnly(currentSource)) { current = null; currentSource = null; $('roNote').hidden = true; $('messages').replaceChildren(); }
     if (!current) { const s = await H.call('createSession'); current = s.id; $('convTitle').textContent = text.slice(0, 60); }
     addMsg('user', text);
+    $('messages').append(thinking); scroll();
     input.value = ''; input.style.height = 'auto';
     const run = await H.call('startRun', current, text, cfg.model || null);
-    activeRun = { runId: run.run_id, bubble: null, text: '', tools: new Map() };
+    activeRun = { runId: run.run_id, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
+    sending = false;
     setBusy(true);
     await H.stream(run.run_id);
     scroll();
-  } catch (err) { $('messages').append(el('div', 'error', err.message)); setBusy(false); activeRun = null; }
+  } catch (err) { sending = false; thinking.remove(); $('messages').append(el('div', 'error', err.message)); setBusy(false); activeRun = null; }
 };
 
 $('stopBtn').onclick = async () => { if (activeRun) { try { await H.call('stopRun', activeRun.runId); } catch { /* already done */ } } };
 function setBusy(b) { $('sendBtn').hidden = b; $('stopBtn').hidden = !b; }
 function finishRun() {
+  setTimeout(loadModels, 1500); // usage moves after each reply
+  closeGroup(activeRun);
+  activeRun?.thinking?.remove();
   if (activeRun?.bubble) activeRun.bubble.classList.remove('streaming');
   activeRun = null; setBusy(false); loadSessions();
 }
@@ -443,24 +619,53 @@ H.onRunEvent((runId, ev) => {
   if (!r || r.runId !== runId) return;
   switch (ev.event) {
     case 'message.delta':
-      if (!r.bubble) { r.bubble = addMsg('assistant', ''); r.bubble.classList.add('streaming'); }
+      r.thinking?.remove();
+      if (!r.bubble) { closeGroup(r); r.bubble = addMsg('assistant', '', null, r.model); r.bubble.classList.add('streaming'); }
       r.text += ev.delta || ''; renderMarkdown(r.bubble, r.text); break;
     case 'message.interim':
-      if (!ev.already_streamed && ev.text) addMsg('assistant', ev.text); break;
-    case 'tool.started':
+      r.thinking?.remove(); if (!ev.already_streamed && ev.text) addMsg('assistant', ev.text, null, r.model); break;
+    case 'tool.started': {
+      r.thinking?.remove();
       if (r.bubble) r.bubble.classList.remove('streaming');
       r.bubble = null; r.text = '';
-      r.tools.set(ev.tool, addTool(ev.tool, ev.preview || '', false, false)); break;
-    case 'tool.completed': {
-      const old = r.tools.get(ev.tool);
-      const n = addTool(ev.tool, ev.preview || '', !!ev.error, true);
-      if (old) old.replaceWith(n);
-      r.tools.delete(ev.tool); break;
+      const g = activityGroup(r);
+      r.tools.set(ev.tool_call_id || ev.tool, { g, row: addStep(g, ev.tool, ev.preview) });
+      scroll(); break;
     }
-    case 'approval.request': showApproval(runId, ev); break;
+    case 'tool.completed': {
+      const key = ev.tool_call_id || ev.tool;
+      const t = r.tools.get(key) || [...r.tools.entries()].find(([, v]) => v.row._name === ev.tool)?.[1];
+      if (t) { finishStep(t.g, t.row, !!ev.error, ev.preview, ev.duration); r.tools.delete(t === r.tools.get(key) ? key : [...r.tools.keys()].find((k) => r.tools.get(k) === t)); }
+      break;
+    }
+    case 'subagent.start': {
+      r.thinking?.remove();
+      const g = activityGroup(r);
+      r.subs = r.subs || new Map();
+      r.subs.set(ev.subagent_id || ev.delegation_id || ev.task_index || r.subs.size, addSubagent(g, ev));
+      scroll(); break;
+    }
+    case 'subagent.complete': {
+      const k = ev.subagent_id || ev.delegation_id || ev.task_index;
+      const card = r.subs?.get(k) || (r.subs ? [...r.subs.values()].find((c) => c._state.className === 'spin') : null);
+      finishSubagent(card, ev); break;
+    }
+    case 'reasoning.available':
+      if (ev.text && ev.text.trim()) {
+        const g = activityGroup(r);
+        const th = el('details', 'act-result act-thought'); th.append(el('summary', null, 'Its reasoning'), el('div', 'sub-summary', ev.text));
+        g._parts.list.append(th);
+      }
+      break;
+    case 'approval.request': r.thinking?.remove(); showApproval(runId, ev); break;
     case 'run.completed':
-      if (!r.bubble && ev.output) addMsg('assistant', ev.output);
+      if (!r.bubble && ev.output) addMsg('assistant', ev.output, null, ev.runtime?.model || r.model);
       else if (r.bubble && ev.output && ev.output !== r.text) renderMarkdown(r.bubble, ev.output);
+      if (r.bubble && typeof ev.runtime?.model === 'string' && ev.runtime.model.trim()) {
+        const turn = r.bubble.closest('.turn'); const bar = turn?.querySelector('.msg-bar');
+        bar?.querySelector('.model-pill')?.remove();
+        if (bar) { const pill = el('span', 'model-pill', modelName(ev.runtime.model)); pill.title = ev.runtime.model; pill.setAttribute('aria-label', `Model: ${modelName(ev.runtime.model)}`); bar.insertBefore(pill, bar.querySelector('.mini')); }
+      }
       finishRun(); break;
     case 'run.failed': case 'run.interrupted':
       $('messages').append(el('div', 'error', ev.error || 'The run failed.')); finishRun(); break;

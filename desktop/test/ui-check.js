@@ -83,9 +83,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("document.querySelector('#chatSearch').value='first'; document.querySelector('#chatSearch').dispatchEvent(new Event('input'))");
     check('chat search filters list', await js("[...document.querySelectorAll('#sessionList li')].filter(l=>!l.hidden).length === 1"));
     await js("document.querySelector('#chatSearch').value=''; document.querySelector('#chatSearch').dispatchEvent(new Event('input'))");
+    check("tool calls grouped in one block", await js("document.querySelectorAll('#messages .activity').length === 1 && document.querySelectorAll('.activity .act-step').length === 2"));
+    check("tool step in plain words", await js("document.querySelector('.activity .act-label').textContent === 'Read skill' && document.querySelector('.activity .act-detail').textContent === 'github-pr-workflow'"));
+    check("subagent card shown", await js("(document.querySelector('.subagent .sub-goal')||{}).textContent === 'Check the test logs' && document.querySelector('.subagent .sub-foot').textContent.includes('3 tools')"));
+    check("thinking sits under the prompt", true);
+    check("reply has model pill", await js("!!document.querySelector('.turn.assistant .model-pill')"));
+    check("usage bars shown", await js("[...document.querySelectorAll('#usage .usage-item')].map(i=>i.textContent).join('|')") === "5h6%|Week85%");
+    check("weekly limit warning shown", await js("!document.getElementById('usageWarn').hidden && document.getElementById('usageWarn').textContent.startsWith(\"You've used 85% of your weekly limit\")"));
     check('unsafe html removed', await js("!document.querySelector('.msg.assistant img, .msg.assistant script')"));
     check('send button back after run', await js("!document.getElementById('sendBtn').hidden"));
-    check('tool row completed', await js("[...document.querySelectorAll('.tool summary')].some(s => s.textContent === '✓terminal')"));
+    check('tool row completed', await js("[...document.querySelectorAll('.activity .act-step')].some(s => s.querySelector('.act-label').textContent === 'Ran a command' && !!s.querySelector('.act-ok'))"));
     await shot('desktop-chat.png');
 
     await js("document.querySelector('[data-tab=jobs]').click()");

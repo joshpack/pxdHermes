@@ -39,12 +39,15 @@
     <div id="messages"></div>
   </div>
   <button id="toBottom" class="to-bottom" hidden title="Scroll to the latest message">↓</button>
+  <div id="roNote" class="ro-note" hidden></div>
+  <div id="usageWarn" class="usage-warn" hidden></div>
   <form id="composer">
     <div class="box">
       <textarea id="input" rows="1" placeholder="Message Hermes…"></textarea>
       <div class="bar">
         <div class="model-pick">
           <button type="button" id="modelBtn" class="pill"><span id="modelLabel">Default model</span> ▾</button>
+          <div id="usage" class="usage" hidden></div>
           <div id="modelMenu" class="menu" hidden>
             <input id="modelSearch" placeholder="Search models…">
             <div id="modelList"></div>
