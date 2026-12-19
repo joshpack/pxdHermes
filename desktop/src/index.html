@@ -53,6 +53,10 @@
             <div id="modelList"></div>
           </div>
         </div>
+        <div id="modeControls" class="mode-controls" hidden>
+          <label id="reasoningWrap" hidden title="How much the model reasons before it answers. More reasoning is slower and uses more of your allowance.">Reasoning <select id="reasoningMode" aria-label="Reasoning"></select></label>
+          <label id="speedWrap" hidden title="Fast and Ultrafast use a faster service tier, which can use more of your allowance.">Speed <select id="speedMode" aria-label="Speed"></select></label>
+        </div>
         <span class="spacer"></span>
         <span class="kbd">Enter to send · Shift+Enter for a new line</span>
         <button id="sendBtn" class="send" type="submit" title="Send">↑</button>

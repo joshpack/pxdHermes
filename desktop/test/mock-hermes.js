@@ -76,7 +76,7 @@ function start(port = 0, key = 'testkey') {
       ev('tool.completed', { tool: 'terminal', duration: 0.1, error: choice === 'deny', preview: choice === 'deny' ? 'BLOCKED: denied' : 'ok' });
       const out = `Done (${choice}).\n\n### Fallback Chain (ordered)\n\n| Order | Provider | Model |\n|---|---|---|\n| 1 | \`openrouter\` (free) | \`nemotron\` |\n| 2 | \`custom\` | **glm-5.3** |\n\n- item one\n- item two\n\n\`\`\`python\ndef hi():\n    return 1\n\`\`\`\n\n[link](https://example.com) <img src=x onerror=alert(1)><script>alert(2)</script>`;
       msgs.get(r.session_id)?.push({ role: 'user', content: r.input }, { role: 'assistant', content: out });
-      ev('run.completed', { output: out });
+      ev('run.completed', { output: out, runtime: { provider: 'openai-codex', model: 'gpt-6.3-astra-served', route_source: 'raw_request' } });
       res.end(': stream closed\n\n');
       return undefined;
     }
@@ -93,7 +93,8 @@ function start(port = 0, key = 'testkey') {
       const i = jobs.findIndex((x) => x.id === m[1]); jobs.splice(i, 1); return send(200, { ok: true });
     }
     if (p === '/api/model/options') return send(200, { model: 'gpt-6.2-sol', provider: 'openai-codex', providers: [
-      { slug: 'openai-codex', name: 'ChatGPT or Codex Subscription', is_current: true, authenticated: true, models: ['gpt-6.2-sol', 'gpt-6.3-astra'], usage: { windows: [{ label: 'Session', used_percent: 6, resets_at: new Date(Date.now() + 3 * 3600e3).toISOString(), scope: 'account' }, { label: 'Weekly', used_percent: 85, resets_at: new Date(Date.now() + 5 * 86400e3).toISOString(), scope: 'account' }] } },
+      { slug: 'openai-codex', name: 'ChatGPT or Codex Subscription', is_current: true, authenticated: true, models: ['gpt-6.2-sol', 'gpt-6.3-astra'],
+        capabilities: { 'gpt-6.2-sol': { fast: false, reasoning: false }, 'gpt-6.3-astra': { fast: true, reasoning: true, ultrafast: true, can_disable_reasoning: true, persistent_reasoning: true } }, usage: { windows: [{ label: 'Session', used_percent: 6, resets_at: new Date(Date.now() + 3 * 3600e3).toISOString(), scope: 'account' }, { label: 'Weekly', used_percent: 85, resets_at: new Date(Date.now() + 5 * 86400e3).toISOString(), scope: 'account' }] } },
       { slug: 'openrouter', name: 'OpenRouter', is_current: false, authenticated: true, models: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'locked/model'], unavailable_models: ['locked/model'] },
       { slug: 'anthropic', name: 'Anthropic', authenticated: false, models: [] }] });
     if (p === '/v1/capabilities') return send(200, { features: { run_approval_response: true, audio_api: false } });

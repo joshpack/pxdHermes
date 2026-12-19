@@ -171,6 +171,7 @@ async function loadSessions() {
       const li = el('li', s.id === current ? 'sel' : '', name);
       sessionModels[s.id] = s.model || '';
       if (readOnly(s.source)) li.append(el('span', 'src', sourceName(s.source)));
+      if (activeRun?.sessionId === s.id && s.id !== current) li.append(el('span', 'badge on run-badge', activeRun.pendingApproval ? 'needs approval' : 'working'));
       li.dataset.search = `${name} ${s.preview || ''}`.toLowerCase();
       li.title = `${name}\n${s.source || ''} · ${s.message_count ?? 0} messages`;
       li.onclick = () => { showTab('chat'); openSession(s.id, name, s.source); };
@@ -254,7 +255,19 @@ async function openSession(id, title, source) {
       }
     }
   } catch (e) { box.append(el('div', 'error', e.message)); }
+  if (current !== id) return; // another chat was opened while this one loaded
+  reattachRun(id);
   setWelcome(); scroll();
+}
+
+// A run keeps going when its chat is left; its events render only while that chat is shown.
+function runVisible(r) { return !!r && r.sessionId === current; }
+function reattachRun(id) {
+  const r = activeRun;
+  if (!r || r.sessionId !== id) return;
+  r.bubble = null; r.text = ''; r.group = null; r.tools = new Map(); r.subs = new Map();
+  if (r.pendingApproval) showApproval(r.runId, r.pendingApproval);
+  else if (r.thinking) { $('messages').append(r.thinking); }
 }
 
 function copyText(text, btn) {
@@ -489,7 +502,65 @@ function modelLabel() {
 async function loadModels() {
   try { modelOptions = await H.call('models'); } catch { modelOptions = null; }
   $('modelLabel').textContent = modelLabel();
-  renderUsage();
+  renderUsage(); renderModeControls();
+}
+
+// ---------- reasoning / speed ----------
+// Shown only when /api/model/options reports the capability for the model a run would use.
+// Choices are kept per provider:model in memory, so one model's override never reaches another.
+const modeChoices = new Map();
+// Used when a model reports reasoning without declaring its levels; the gateway clamps these per provider.
+const DEFAULT_EFFORTS = ['low', 'medium', 'high'];
+const EFFORT_LABEL = { none: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra', persistent: 'Persistent' };
+function effectiveModel() {
+  if (cfg.model?.model) return { provider: cfg.model.provider, model: cfg.model.model };
+  return modelOptions?.model ? { provider: modelOptions.provider, model: modelOptions.model } : null;
+}
+function modeCaps() {
+  const m = effectiveModel(); if (!m) return null;
+  const caps = (modelOptions?.providers || []).find((p) => p.slug === m.provider)?.capabilities?.[m.model];
+  return caps && typeof caps === 'object' ? caps : null;
+}
+function modeKey() { const m = effectiveModel(); return m ? `${m.provider}:${m.model}` : ''; }
+function modeChoice() { const k = modeKey(); if (!modeChoices.has(k)) modeChoices.set(k, { reasoning: '', speed: '' }); return modeChoices.get(k); }
+function effortLevels(caps) {
+  if (caps?.reasoning !== true) return [];
+  const declared = Array.isArray(caps.reasoning_efforts) ? caps.reasoning_efforts.filter((x) => typeof x === 'string' && x !== 'none') : [];
+  return declared.length ? declared : DEFAULT_EFFORTS;
+}
+function speedLevels(caps) {
+  if (caps?.fast !== true) return [];
+  return ['normal', 'fast', ...(caps.ultrafast === true ? ['ultrafast'] : [])];
+}
+function renderModeControls() {
+  const caps = modeCaps(); const choice = modeChoice();
+  const efforts = effortLevels(caps); const speeds = speedLevels(caps);
+  const canOff = caps?.reasoning === true && caps.can_disable_reasoning === true;
+  const r = $('reasoningMode'); r.replaceChildren(new Option('Default', ''));
+  if (canOff) r.append(new Option('Off', 'none'));
+  for (const lv of efforts) r.append(new Option(EFFORT_LABEL[lv] || lv, lv));
+  if (![...r.options].some((o) => o.value === choice.reasoning)) choice.reasoning = '';
+  r.value = choice.reasoning;
+  const sp = $('speedMode'); sp.replaceChildren(new Option('Default', ''));
+  for (const lv of speeds) sp.append(new Option(lv[0].toUpperCase() + lv.slice(1), lv));
+  if (![...sp.options].some((o) => o.value === choice.speed)) choice.speed = '';
+  sp.value = choice.speed;
+  $('reasoningWrap').hidden = !efforts.length;
+  $('speedWrap').hidden = !speeds.length;
+  $('modeControls').hidden = !efforts.length && !speeds.length;
+}
+$('reasoningMode').onchange = (e) => { modeChoice().reasoning = e.target.value; };
+$('speedMode').onchange = (e) => { modeChoice().speed = e.target.value; };
+// The gateway's model_options for this run; empty (nothing sent) when the model lacks the capability.
+function runModelOptions() {
+  const caps = modeCaps(); const choice = modeChoice(); const out = {};
+  if (choice.reasoning === 'none' && caps?.reasoning === true && caps.can_disable_reasoning === true) out.reasoning = { enabled: false };
+  else if (choice.reasoning && effortLevels(caps).includes(choice.reasoning)) out.reasoning = { effort: choice.reasoning };
+  if (speedLevels(caps).includes(choice.speed)) {
+    if (choice.speed === 'ultrafast') out.service_tier = 'ultrafast';
+    else out.fast = choice.speed === 'fast';
+  }
+  return out;
 }
 
 // ---------- plan usage (session and weekly limits, e.g. a ChatGPT subscription) ----------
@@ -556,7 +627,7 @@ function renderModelMenu() {
 
 function chooseModel(m) {
   cfg.model = m; H.setCfg({ model: m });
-  $('modelLabel').textContent = modelLabel(); renderUsage();
+  $('modelLabel').textContent = modelLabel(); renderUsage(); renderModeControls();
   $('modelMenu').hidden = true;
 }
 
@@ -595,8 +666,9 @@ $('composer').onsubmit = async (e) => {
     addMsg('user', text);
     $('messages').append(thinking); scroll();
     input.value = ''; input.style.height = 'auto';
-    const run = await H.call('startRun', current, text, cfg.model || null);
-    activeRun = { runId: run.run_id, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
+    const sessionId = current;
+    const run = await H.call('startRun', sessionId, text, cfg.model || null, runModelOptions());
+    activeRun = { runId: run.run_id, sessionId, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
     sending = false;
     setBusy(true);
     await H.stream(run.run_id);
@@ -617,6 +689,15 @@ function finishRun() {
 H.onRunEvent((runId, ev) => {
   const r = activeRun;
   if (!r || r.runId !== runId) return;
+  if (ev.event === 'approval.request') r.pendingApproval = ev;
+  else if (ev.event === 'approval.responded') r.pendingApproval = null;
+  if (ev.event === 'message.delta' || ev.event === 'message.interim' || ev.event === 'tool.started' || ev.event === 'subagent.start' || ev.event === 'approval.request') { r.thinking?.remove(); r.thinking = null; }
+  if (!runVisible(r)) {
+    // Its chat is not on screen: keep only run state; nothing is drawn into the chat being shown.
+    if (ev.event === 'approval.request') loadSessions();
+    if (['run.completed', 'run.failed', 'run.interrupted', 'run.cancelled', 'client.error', 'client.closed'].includes(ev.event)) finishRun();
+    return;
+  }
   switch (ev.event) {
     case 'message.delta':
       r.thinking?.remove();
@@ -688,7 +769,7 @@ function showApproval(runId, ev) {
     const b = el('button', c === 'deny' ? 'danger' : (c === 'once' ? 'primary' : ''), CHOICE_LABEL[c] || c);
     b.onclick = async () => {
       row.querySelectorAll('button').forEach((x) => { x.disabled = true; });
-      try { await H.call('approve', runId, c, ev.request_id); row.replaceWith(el('div', 'note', `Answered: ${CHOICE_LABEL[c] || c}`)); }
+      try { await H.call('approve', runId, c, ev.request_id); if (activeRun?.runId === runId && activeRun.pendingApproval === ev) activeRun.pendingApproval = null; row.replaceWith(el('div', 'note', `Answered: ${CHOICE_LABEL[c] || c}`)); }
       catch (e) { box.append(el('div', 'error', e.message)); row.querySelectorAll('button').forEach((x) => { x.disabled = false; }); }
     };
     row.append(b);
@@ -751,7 +832,7 @@ async function loadReference() {
   const body = $('refBody'); body.replaceChildren(el('p', 'hint', 'Loading…'));
   const [models, skills, toolsets, caps] = await Promise.all(['models', 'skills', 'toolsets', 'capabilities2']
     .map((n) => H.call(n).catch((e) => ({ error: e.message }))));
-  if (!models.error) modelOptions = models;
+  if (!models.error) { modelOptions = models; renderModeControls(); }
   body.replaceChildren();
   const now = el('div', 'card');
   now.append(el('div', 'label', 'Server default model'), el('b', null, models.error ? models.error : `${modelName(models.model)} · ${models.provider}`));

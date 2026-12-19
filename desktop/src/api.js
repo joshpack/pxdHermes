@@ -66,8 +66,10 @@ const api = {
   renameSession: (c, id, title) => call(c, 'PATCH', `/api/sessions/${encodeURIComponent(id)}`, { title }),
   deleteSession: (c, id) => call(c, 'DELETE', `/api/sessions/${encodeURIComponent(id)}`),
   messages: (c, id) => call(c, 'GET', `/api/sessions/${encodeURIComponent(id)}/messages`),
-  startRun: (c, sessionId, input, model) => call(c, 'POST', '/v1/runs',
-    { input, session_id: sessionId, ...(model?.model ? { model: model.model, provider: model.provider } : {}) }),
+  // modelOptions is the gateway's per-run model_options: { reasoning: { effort } | { enabled: false }, fast, service_tier }.
+  startRun: (c, sessionId, input, model, modelOptions) => call(c, 'POST', '/v1/runs',
+    { input, session_id: sessionId, ...(model?.model ? { model: model.model, provider: model.provider } : {}),
+      ...(modelOptions && typeof modelOptions === 'object' && Object.keys(modelOptions).length ? { model_options: modelOptions } : {}) }),
   stopRun: (c, runId) => call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {}),
   approve: async (c, runId, choice, requestId) => {
     // Match the live Hermes approval.respond contract; never infer a choice.

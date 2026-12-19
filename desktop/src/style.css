@@ -99,6 +99,12 @@ label { display: flex; flex-direction: column; gap: 5px; color: var(--dim); font
 .pill { border-radius: 9px; padding: 5px 10px; font-size: 12.5px; color: var(--dim); background: rgba(255,255,255,0.05); border-color: transparent; max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pill:hover { color: var(--text); }
 .model-pick { position: relative; }
+.mode-controls { display: flex; align-items: center; gap: 8px; }
+.mode-controls[hidden], .mode-controls label[hidden] { display: none; }
+.mode-controls label { flex-direction: row; align-items: center; gap: 5px; color: var(--faint); font-size: 11.5px; white-space: nowrap; }
+.mode-controls select { width: auto; max-width: 120px; padding: 4px 6px; border: 1px solid var(--line2); border-radius: 7px; color: var(--dim); background: rgba(255,255,255,0.05); font-size: 11.5px; }
+@media (max-width: 760px) { .kbd { display: none; } }
+.run-badge { float: right; }
 .menu { position: absolute; bottom: 40px; left: 0; width: 380px; max-height: 420px; display: flex; flex-direction: column; background: rgb(40,40,38); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 16px 40px rgba(0,0,0,0.5); padding: 8px; z-index: 20; }
 .menu input { margin-bottom: 6px; }
 #modelList { overflow: auto; }
