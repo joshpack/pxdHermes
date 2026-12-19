@@ -754,6 +754,7 @@ function renderUsage() {
 setInterval(() => { if (!activeRun) loadModels(); }, 5 * 60 * 1000);
 setInterval(renderUsage, 60 * 1000);
 
+const expandedGroups = new Set();
 function renderModelMenu() {
   const q = $('modelSearch').value.trim().toLowerCase();
   const list = $('modelList'); list.replaceChildren();
@@ -764,7 +765,13 @@ function renderModelMenu() {
   for (const g of availableModels()) {
     const ms = g.models.filter((m) => !q || m.toLowerCase().includes(q) || modelName(m).toLowerCase().includes(q) || g.name.toLowerCase().includes(q));
     if (!ms.length) continue;
-    list.append(el('div', 'grp', `${g.name}${g.current ? ' · current' : ''}`));
+    // The current provider (and the one you picked from) stays open; others fold to one line. Search opens all.
+    const open = !!q || expandedGroups.has(g.provider) || g.current || cfg.model?.provider === g.provider;
+    const head = el('div', `grp${open ? ' open' : ' folded'}`);
+    head.append(el('span', null, `${g.name}${g.current ? ' · current' : ''}`), el('span', 'grp-n', `${ms.length} ${open ? '▾' : '▸'}`));
+    head.onclick = () => { if (expandedGroups.has(g.provider)) expandedGroups.delete(g.provider); else expandedGroups.add(g.provider); renderModelMenu(); };
+    list.append(head);
+    if (!open) continue;
     for (const m of ms) {
       const o = el('div', `opt${cfg.model?.model === m && cfg.model?.provider === g.provider ? ' sel' : ''}`);
       const pm = prettyModel(m);
@@ -781,7 +788,7 @@ function renderModelMenu() {
 function chooseModel(m) {
   cfg.model = m; H.setCfg({ model: m });
   $('modelLabel').textContent = modelLabel(); renderUsage(); renderModeControls();
-  $('modelMenu').hidden = true;
+  if (!$('modelMenu').hidden) renderModelMenu(); // stays open so Reasoning and Speed can be set next
 }
 
 $('usageRing').onclick = (e) => { e.stopPropagation(); if ($('modelMenu').hidden) $('modelBtn').click(); };
@@ -789,13 +796,17 @@ $('modelBtn').onclick = async (e) => {
   e.stopPropagation();
   const menu = $('modelMenu');
   if (!menu.hidden) { menu.hidden = true; return; }
-  if (!modelOptions) await loadModels();
   $('modelSearch').value = ''; renderModelMenu();
   menu.hidden = false; $('modelSearch').focus();
+  // Always refresh from Hermes when the menu opens: a list fetched while its catalogs were warming up can be short.
+  const before = JSON.stringify(modelOptions);
+  await loadModels();
+  if (!menu.hidden && JSON.stringify(modelOptions) !== before) renderModelMenu();
 };
 $('modelSearch').oninput = renderModelMenu;
 $('modelMenu').onclick = (e) => e.stopPropagation();
 document.addEventListener('click', () => { $('modelMenu').hidden = true; });
+$('modelMenu').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); $('modelMenu').hidden = true; $('input').focus(); } });
 
 // ---------- sending and streaming ----------
 const input = $('input');

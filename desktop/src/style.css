@@ -107,10 +107,13 @@ label { display: flex; flex-direction: column; gap: 5px; color: var(--dim); font
 .mode-controls label { flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; color: var(--dim); font-size: 13px; }
 .mode-controls select { width: 150px; padding: 5px 8px; border: 1px solid var(--line2); border-radius: 8px; color: var(--text); background: rgba(255,255,255,0.05); font-size: 12.5px; }
 .run-badge { float: right; }
-.menu { position: absolute; bottom: 40px; right: 0; width: 380px; max-height: 480px; display: flex; flex-direction: column; background: rgb(40,40,38); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 16px 40px rgba(0,0,0,0.5); padding: 8px; z-index: 20; }
+.menu { position: absolute; bottom: 40px; right: 0; width: 400px; max-height: min(680px, calc(100vh - 140px)); display: flex; flex-direction: column; background: rgb(40,40,38); border: 1px solid var(--line2); border-radius: 14px; box-shadow: 0 16px 40px rgba(0,0,0,0.5); padding: 8px; z-index: 20; }
 .menu input { margin-bottom: 6px; }
 #modelList { overflow: auto; flex: 1; min-height: 80px; }
-.menu .grp { color: var(--faint); font-size: 11.5px; padding: 8px 8px 3px; text-transform: uppercase; letter-spacing: .04em; }
+.menu .grp { display: flex; justify-content: space-between; align-items: center; color: var(--faint); font-size: 11.5px; padding: 8px 8px 3px; text-transform: uppercase; letter-spacing: .04em; cursor: pointer; border-radius: 6px; }
+.menu .grp:hover { color: var(--dim); }
+.menu .grp.folded { padding: 6px 8px; }
+.menu .grp-n { text-transform: none; letter-spacing: 0; }
 .menu .opt { padding: 6px 9px; border-radius: 8px; cursor: pointer; font-size: 13px; display: flex; justify-content: space-between; gap: 8px; }
 .menu .opt:hover, .menu .opt.sel { background: rgba(255,255,255,0.08); }
 .menu .opt small { color: var(--faint); }
