@@ -221,6 +221,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("[...document.querySelectorAll('#modelList .opt')].find(o=>o.textContent==='GPT-6.2 Sol').click(); document.body.click()");
     check('remembered choices stay with their own model', await js("document.getElementById('modeSummary').textContent") === '');
     await js("chooseModel({ provider: 'commandcode-anthropic', model: 'claude-sonnet-5-5' })");
+    check('Claude ids read as versions', await js("document.getElementById('modelLabel').textContent") === 'Claude Sonnet 5.5');
     check('usage ring stays, dashed and explained, for a provider without usage', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('none') && r.title === 'CommandCode · Claude does not report plan usage to Hermes' && document.getElementById('usageWarn').hidden; })()"));
     check('Claude on CommandCode offers Reasoning only', await js("!document.getElementById('reasoningMode').closest('[hidden]') && !!document.getElementById('speedMode').closest('[hidden]')") || await js("document.getElementById('speedMode').disabled || document.getElementById('speedMode').closest('label,div').hidden"));
     check('no page errors', errors.length === 0);

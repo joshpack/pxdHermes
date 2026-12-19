@@ -324,11 +324,12 @@ function retryFrom(turn) {
 // ---------- plan: Hermes's todo_list shown as a live checklist ----------
 // Sent with every run (Hermes's /v1/runs "instructions", an extra system prompt for the turn): without it the
 // model rarely keeps a list, and the checklist is what this app shows to follow the work.
-const RUN_INSTRUCTIONS = `This chat is shown in pxdHermes, which displays your todo_list live as a checklist. Josh watches it to follow your progress, so keep it accurate:
-1. When a request needs 3 or more steps, your first response includes a todo_list call with the whole plan (short imperative items; the first in_progress, the rest pending), alongside the tool call that starts step 1.
-2. Every later response that makes tool calls ALSO includes a todo_list call with merge=true whenever a step has finished: set it completed and the next one in_progress. Never let the list fall behind the work.
-3. Before writing your final answer, make one last todo_list call (merge=true) that marks every item completed (or cancelled if dropped).
-Keep exactly one item in_progress. Skip the list entirely for quick questions and one-step tasks.`;
+const RUN_INSTRUCTIONS = `REQUIRED in this chat: keep a live todo_list. pxdHermes shows it to Josh as a checklist, and it is how he follows your work.
+
+Rule: if the request will take more than one tool call or has 3+ parts, your VERY FIRST response must call todo_list with the full plan before or together with any other tool call. Example first response for "clone X, install, test, report":
+  todo_list({"todos":[{"id":"1","content":"Clone X","status":"in_progress"},{"id":"2","content":"Install dependencies","status":"pending"},{"id":"3","content":"Run tests","status":"pending"},{"id":"4","content":"Report results","status":"pending"}]})  + terminal(git clone ...)
+Then, in each later response, when a step is done, call todo_list({"merge":true,"todos":[{"id":"1","content":"Clone X","status":"completed"},{"id":"2","content":"Install dependencies","status":"in_progress"}]}) alongside the next tool call. Before the final answer, mark all items completed (or cancelled). One item in_progress at a time.
+Only skip this for a plain question you can answer without tools, or a single tool call.`;
 const TODO_TOOLS = new Set(['todo_list', 'todo']);
 function parseTodos(content) {
   try {
@@ -666,7 +667,14 @@ function prettyModel(id) {
   let free = false;
   if (/:free$/i.test(name)) { free = true; name = name.replace(/:free$/i, ''); }
   const words = [];
-  for (const raw of name.split(/[-_ ]+/).filter(Boolean)) {
+  // claude-sonnet-5-5 → "5.5"; claude-haiku-4-5-20251001 → "4.5" (dated snapshot suffix dropped)
+  const parts = [];
+  for (const part of name.split(/[-_ ]+/).filter(Boolean)) {
+    if (/^\d{8}$/.test(part)) continue;
+    if (/^\d{1,2}$/.test(part) && parts.length && /^\d{1,2}(\.\d{1,2})?$/.test(parts[parts.length - 1]) && !parts[parts.length - 1].includes('.')) parts[parts.length - 1] += `.${part}`;
+    else parts.push(part);
+  }
+  for (const raw of parts) {
     const low = raw.toLowerCase();
     const m = low.match(/^([a-z]+)(\d[\d.]*)$/); // qwen3.8, k3, v4.1
     if (BRANDS[low]) words.push(BRANDS[low]);
