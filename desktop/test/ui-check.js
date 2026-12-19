@@ -73,7 +73,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('speed offers Ultrafast only when reported', await js("[...document.querySelectorAll('#speedMode option')].map(o=>o.value).join(',')") === ',normal,fast,ultrafast');
     await js("const r=document.getElementById('reasoningMode'); r.value='high'; r.dispatchEvent(new Event('change')); const s=document.getElementById('speedMode'); s.value='fast'; s.dispatchEvent(new Event('change'))");
     check('model button sums up non-default modes', await js("document.getElementById('modeSummary').textContent") === ' · High · Fast');
-    check('composer bar holds only the model button and send', await js("!document.querySelector('.kbd') && [...document.querySelector('#composer .bar').children].filter(c=>!c.hidden && getComputedStyle(c).display!=='none').map(c=>c.id||c.className).join(',')") === 'spacer,usageRing,model-pick,sendBtn');
+    check('composer bar holds only the model button and send', await js("!document.querySelector('.kbd') && [...document.querySelector('#composer .bar').children].filter(c=>!c.hidden && getComputedStyle(c).display!=='none').map(c=>c.id||c.className).join(',')") === 'spacer,model-pick,usageRing,sendBtn');
     await js("document.getElementById('modelBtn').click()");
     await waitFor("!document.getElementById('modelMenu').hidden", 'menu with options');
     check('reasoning, speed and usage live in the model menu', await js("!!document.querySelector('#modelMenu #reasoningMode') && !!document.querySelector('#modelMenu #usage .usage-item')"));
