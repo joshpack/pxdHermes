@@ -11,14 +11,23 @@
     "dist": "electron-builder --win nsis"
   },
   "devDependencies": {
+    "dompurify": "^3.5.1",
     "electron": "^39.0.0",
-    "electron-builder": "^26.0.0"
+    "electron-builder": "^26.0.0",
+    "marked": "^18.4.2"
   },
   "build": {
     "appId": "com.pxdtek.hermes",
     "productName": "pxd Hermes",
-    "files": ["src/**"],
-    "win": { "target": "nsis" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
+    "files": [
+      "src/**"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }

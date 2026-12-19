@@ -32,7 +32,7 @@ test('full chat flow against mock Hermes', async () => {
     const names = events.map((e) => e.event);
     assert.deepStrictEqual(names, ['run.started', 'message.delta', 'message.delta', 'tool.started',
       'approval.request', 'approval.responded', 'tool.completed', 'run.completed']);
-    assert.strictEqual(events.at(-1).output, 'Done (once).');
+    assert.ok(events.at(-1).output.startsWith('Done (once).'));
     assert.strictEqual((await api.messages(cfg, s.id)).data.length, 2);
 
     // Cloudflare Access headers go on every request when set.

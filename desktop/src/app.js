@@ -59,7 +59,22 @@ function renderText(node, text) {
     });
   });
 }
-const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => x.text || '').join('') : c == null ? '' : JSON.stringify(c));
+// Assistant replies are Markdown: parse with marked, then strip anything unsafe with DOMPurify.
+marked.setOptions({ gfm: true, breaks: true });
+function renderMarkdown(node, text) {
+  node.innerHTML = DOMPurify.sanitize(marked.parse(String(text || '')), { FORBID_TAGS: ['style', 'form', 'input', 'img'] });
+  node.querySelectorAll('table').forEach((t) => {
+    if (t.parentElement.classList.contains('table-wrap')) return;
+    const w = el('div', 'table-wrap'); t.replaceWith(w); w.append(t);
+  });
+}
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('.msg a[href]');
+  if (!a) return;
+  e.preventDefault();
+  if (/^https?:/i.test(a.href)) window.open(a.href); // main process opens it in the system browser
+});
+const textOf =(c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => x.text || '').join('') : c == null ? '' : JSON.stringify(c));
 const scroll = () => { const s = $('scroller'); s.scrollTop = s.scrollHeight; };
 const setWelcome = () => { $('welcome').hidden = $('messages').children.length > 0; };
 
@@ -159,7 +174,7 @@ async function openSession(id, title) {
 }
 
 function addMsg(role, text) {
-  const d = el('div', `msg ${role}`); renderText(d, text);
+  const d = el('div', `msg ${role}`); (role === 'assistant' ? renderMarkdown : renderText)(d, text);
   $('messages').append(d); setWelcome(); return d;
 }
 
@@ -290,7 +305,7 @@ H.onRunEvent((runId, ev) => {
   switch (ev.event) {
     case 'message.delta':
       if (!r.bubble) { r.bubble = addMsg('assistant', ''); r.bubble.classList.add('streaming'); }
-      r.text += ev.delta || ''; renderText(r.bubble, r.text); break;
+      r.text += ev.delta || ''; renderMarkdown(r.bubble, r.text); break;
     case 'message.interim':
       if (!ev.already_streamed && ev.text) addMsg('assistant', ev.text); break;
     case 'tool.started':
@@ -306,7 +321,7 @@ H.onRunEvent((runId, ev) => {
     case 'approval.request': showApproval(runId, ev); break;
     case 'run.completed':
       if (!r.bubble && ev.output) addMsg('assistant', ev.output);
-      else if (r.bubble && ev.output && ev.output !== r.text) renderText(r.bubble, ev.output);
+      else if (r.bubble && ev.output && ev.output !== r.text) renderMarkdown(r.bubble, ev.output);
       finishRun(); break;
     case 'run.failed': case 'run.interrupted':
       $('messages').append(el('div', 'error', ev.error || 'The run failed.')); finishRun(); break;
