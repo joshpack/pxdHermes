@@ -23,7 +23,11 @@ function start(port = 0, key = 'testkey') {
     const p = u.pathname;
     let m;
     if (p === '/health') return send(200, { status: 'ok' });
-    if (p === '/api/sessions' && req.method === 'GET') return send(200, { object: 'list', data: [...sessions.values()] });
+    if (p === '/api/sessions' && req.method === 'GET') {
+      // Like Hermes: subagent sessions are internal children, listed only with source=subagent&include_children=true.
+      const wantSubs = u.searchParams.get('source') === 'subagent' && u.searchParams.get('include_children') === 'true';
+      return send(200, { object: 'list', data: [...sessions.values()].filter((x) => (x.source === 'subagent') === wantSubs) });
+    }
     if (p === '/api/sessions' && req.method === 'POST') {
       const id = `api_${sessions.size + 1}`; const s = { id, title: json.title || null, message_count: 0 };
       sessions.set(id, s); msgs.set(id, []); return send(201, { object: 'hermes.session', session: s });
@@ -63,9 +67,19 @@ function start(port = 0, key = 'testkey') {
       ev("tool.started", { tool: "skill_view", preview: "github-pr-workflow", tool_call_id: "c1" });
       await wait(20);
       ev("tool.completed", { tool: "skill_view", duration: 0.2, error: false, preview: "skill text", tool_call_id: "c1" });
-      ev("subagent.start", { goal: "Check the test logs", task_count: 2, task_index: 0, subagent_id: "s1", model: "gpt-6.2-sol" });
-      await wait(20);
-      ev("subagent.complete", { subagent_id: "s1", status: "completed", tool_count: 3, duration_seconds: 4.2, summary: "Logs are clean." });
+      // Real chat runs carry no subagent.* events (gateway/session_api_turn.py wires only tool start/complete),
+      // so a subagent shows up as a delegate_task call plus a child session in the subagent listing.
+      ev('tool.started', { tool: 'delegate_task', preview: 'Check the test logs', tool_call_id: 'c2' });
+      const subId = `sub_${runId}`; const t0 = Date.now() / 1000;
+      sessions.set(subId, { id: subId, source: 'subagent', model: 'gpt-6-luna', parent_session_id: r.session_id, started_at: t0, last_active: t0, ended_at: null,
+        title: 'Subagent: CONTEXT: #1', preview: 'CONTEXT:\nWork in the repo.\n\nTASK:\nCheck the test logs', tool_call_count: 0, message_count: 2 });
+      msgs.set(subId, [{ role: 'user', content: 'CONTEXT:\nWork in the repo.\n\nTASK:\nCheck the test logs' },
+        { role: 'assistant', content: '', tool_calls: [{ id: 't1', type: 'function', function: { name: 'terminal', arguments: JSON.stringify({ command: 'npm test' }) } }] }]);
+      lastRun.subagentLive = true;
+      await wait(Number(process.env.MOCK_SUBAGENT_MS || 1500));
+      Object.assign(sessions.get(subId), { ended_at: Date.now() / 1000, end_reason: 'agent_close', tool_call_count: 3 });
+      lastRun.subagentLive = false;
+      ev('tool.completed', { tool: 'delegate_task', duration: 1.5, error: false, preview: 'Logs are clean.', tool_call_id: 'c2' });
       ev('tool.started', { tool: 'terminal', preview: 'rm -rf /tmp/x' });
       await wait(300);
       res.write(': keepalive\n\n');

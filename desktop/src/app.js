@@ -169,7 +169,7 @@ async function loadSessions() {
       if (s.hidden) continue;
       const name = s.title || s.preview || s.id;
       const li = el('li', s.id === current ? 'sel' : '', name);
-      sessionModels[s.id] = s.model || '';
+      sessionModels[s.id] = s.model || ''; sessionNames[s.id] = { name, source: s.source };
       if (readOnly(s.source)) li.append(el('span', 'src', sourceName(s.source)));
       if (activeRun?.sessionId === s.id && s.id !== current) li.append(el('span', 'badge on run-badge', activeRun.pendingApproval ? 'needs approval' : 'working'));
       li.dataset.search = `${name} ${s.preview || ''}`.toLowerCase();
@@ -228,6 +228,7 @@ function newChat() {
 }
 
 let sessionModels = {};
+const sessionNames = {};
 let histGroup = null;
 async function openSession(id, title, source) {
   histGroup = null;
@@ -351,6 +352,87 @@ function statusFor(ev) {
   }
 }
 
+// ---------- sidebar: active subagents from every chat ----------
+const subGoals = new Map(); // child session id -> goal, from this app's own subagent.start events
+const SUBAGENT_STALE_S = 30 * 60; // an unfinished row this quiet is treated as abandoned
+function subagentGoal(r) {
+  if (subGoals.has(r.id)) return subGoals.get(r.id);
+  const text = String(r.preview || r.title || '');
+  const task = text.match(/(?:^|\n)TASK:\s*\n?\s*([^\n]+)/);
+  return shortDetail((task ? task[1] : text.replace(/^Subagent:\s*/, '').replace(/^CONTEXT:\s*/, '')) || 'Subagent task');
+}
+// What a subagent is doing now, from its newest message: the tool it called, or thinking.
+function subagentDoing(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role === 'tool') return 'Thinking';
+    if (m.role === 'assistant' && (m.tool_calls || []).length) {
+      const tc = m.tool_calls[m.tool_calls.length - 1]; const name = tc.function?.name || tc.name || '';
+      let det = ''; try { const a = JSON.parse(tc.function?.arguments || '{}'); det = a.command || a.path || a.name || a.query || a.url || a.goal || ''; } catch { /* plain */ }
+      det = typeof det === 'string' ? shortDetail(det) : '';
+      return `${ACTIVE_LABELS[name] || 'Working'}${det ? ` · ${det}` : ''}`;
+    }
+    if (m.role === 'assistant') return 'Writing its answer';
+    if (m.role === 'user') return 'Starting';
+  }
+  return 'Starting';
+}
+function ago(sec) { sec = Math.max(0, Math.round(sec)); return sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${Math.floor(sec / 3600)}h ${Math.floor(sec % 3600 / 60)}m`; }
+let subPolling = false;
+async function pollSubagents() {
+  if (subPolling) return; subPolling = true;
+  try {
+    const res = await H.call('listSubagents');
+    const now = Date.now() / 1000;
+    const rows = (res.data || []).filter((r) => r.source === 'subagent');
+    const live = rows.filter((r) => !r.ended_at && now - Number(r.last_active || r.started_at || 0) < SUBAGENT_STALE_S).slice(0, 8);
+    const doing = await Promise.all(live.map((r) => H.call('messages', r.id).then((m) => subagentDoing(m.data || [])).catch(() => 'Working')));
+    renderSubagents(live, doing, now);
+    syncRunSubagents(rows, new Map(live.map((r, i) => [r.id, doing[i]])));
+  } catch { /* offline: keep the last list */ }
+  finally { subPolling = false; }
+}
+function renderSubagents(live, doing, now) {
+  const list = $('subagentList'); list.replaceChildren();
+  $('subagentCount').textContent = live.length ? String(live.length) : '';
+  if (!live.length) { list.append(el('li', 'sa-empty', 'None running')); return; }
+  live.forEach((r, i) => {
+    const li = el('li', 'sa-item');
+    const parent = sessionNames[r.parent_session_id];
+    li.append(el('span', 'sa-dot'), el('div', 'sa-goal', subagentGoal(r)), el('div', 'sa-doing', doing[i]));
+    const meta = [r.model ? modelName(r.model) : 'Model not reported', ago(now - Number(r.started_at || now))];
+    if (parent) meta.push(parent.name);
+    li.append(el('div', 'sa-meta', meta.join(' · ')));
+    li.title = `${subagentGoal(r)}\n${r.model || ''}${parent ? `\nFrom: ${parent.name}` : ''}`;
+    if (parent) { li.classList.add('link'); li.onclick = () => { showTab('chat'); openSession(r.parent_session_id, parent.name, parent.source); }; }
+    list.append(li);
+  });
+}
+// Cards in the running chat. Hermes's run stream does not carry subagent events for chat runs,
+// so the cards come from the run chat's child sessions; a subagent.start event, when one arrives, is used too.
+function syncRunSubagents(rows, doing) {
+  const r = activeRun;
+  if (!r || !runVisible(r)) return;
+  r.subs = r.subs || new Map();
+  for (const row of rows) {
+    if (row.parent_session_id !== r.sessionId || Number(row.started_at || 0) < r.startedAt - 5) continue;
+    let card = r.subs.get(row.id);
+    if (!card || !card.isConnected) {
+      if (row.ended_at && !card) continue; // finished before this view existed: history shows it
+      card = addSubagent(activityGroup(r), { goal: subagentGoal(row), model: row.model });
+      r.subs.set(row.id, card);
+    }
+    if (card._done) continue;
+    if (row.ended_at) {
+      const reason = row.end_reason && row.end_reason !== 'agent_close' ? row.end_reason.replace(/_/g, ' ') : 'completed';
+      finishSubagent(card, { status: reason, tool_count: row.tool_call_count, duration_seconds: Number(row.ended_at) - Number(row.started_at) });
+    } else if (doing.has(row.id)) {
+      card._foot.textContent = doing.get(row.id);
+    }
+  }
+}
+setInterval(pollSubagents, 4000);
+
 // ---------- activity: tool calls and subagents, grouped and in plain words ----------
 const TOOL_LABELS = {
   skill_view: 'Read skill', skills_list: 'Listed skills', skill_manage: 'Updated a skill',
@@ -446,6 +528,7 @@ function addSubagent(g, ev) {
 function finishSubagent(card, ev) {
   if (!card) return;
   const ok = !ev.status || /^(ok|success|completed|done)$/i.test(ev.status);
+  card._done = true;
   card._state.className = ok ? 'act-ok' : 'act-err'; card._state.textContent = ok ? '✓' : '✕';
   const bits = [];
   if (ev.status && !ok) bits.push(ev.status);
@@ -548,7 +631,21 @@ async function loadModels() {
 // ---------- reasoning / speed ----------
 // Shown only when /api/model/options reports the capability for the model a run would use.
 // Choices are kept per provider:model in memory, so one model's override never reaches another.
+const MODE_PREFS_KEY = 'pxdHermes.modeChoices.v1';
 const modeChoices = new Map();
+try {
+  const stored = JSON.parse(localStorage.getItem(MODE_PREFS_KEY) || '{}');
+  if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+    for (const [key, value] of Object.entries(stored)) {
+      if (typeof key === 'string' && value && typeof value === 'object' && !Array.isArray(value)) {
+        modeChoices.set(key, { reasoning: typeof value.reasoning === 'string' ? value.reasoning : '', speed: typeof value.speed === 'string' ? value.speed : '' });
+      }
+    }
+  }
+} catch { /* unavailable or malformed storage: keep session preferences in memory */ }
+function persistModeChoices() {
+  try { localStorage.setItem(MODE_PREFS_KEY, JSON.stringify(Object.fromEntries(modeChoices))); } catch { /* storage can be unavailable */ }
+}
 // Used when a model reports reasoning without declaring its levels; the gateway clamps these per provider.
 const DEFAULT_EFFORTS = ['low', 'medium', 'high'];
 const EFFORT_LABEL = { none: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra', persistent: 'Persistent' };
@@ -579,19 +676,17 @@ function renderModeControls() {
   const r = $('reasoningMode'); r.replaceChildren(new Option('Default', ''));
   if (canOff) r.append(new Option('Off', 'none'));
   for (const lv of efforts) r.append(new Option(EFFORT_LABEL[lv] || lv, lv));
-  if (![...r.options].some((o) => o.value === choice.reasoning)) choice.reasoning = '';
-  r.value = choice.reasoning;
+  r.value = [...r.options].some((o) => o.value === choice.reasoning) ? choice.reasoning : '';
   const sp = $('speedMode'); sp.replaceChildren(new Option('Default', ''));
   for (const lv of speeds) sp.append(new Option(lv[0].toUpperCase() + lv.slice(1), lv));
-  if (![...sp.options].some((o) => o.value === choice.speed)) choice.speed = '';
-  sp.value = choice.speed;
+  sp.value = [...sp.options].some((o) => o.value === choice.speed) ? choice.speed : '';
   renderModeSummary();
   $('reasoningWrap').hidden = !efforts.length;
   $('speedWrap').hidden = !speeds.length;
   $('modeControls').hidden = !efforts.length && !speeds.length;
 }
-$('reasoningMode').onchange = (e) => { modeChoice().reasoning = e.target.value; renderModeSummary(); };
-$('speedMode').onchange = (e) => { modeChoice().speed = e.target.value; renderModeSummary(); };
+$('reasoningMode').onchange = (e) => { modeChoice().reasoning = e.target.value; persistModeChoices(); renderModeControls(); };
+$('speedMode').onchange = (e) => { modeChoice().speed = e.target.value; persistModeChoices(); renderModeControls(); };
 // Non-default choices ride on the model button, e.g. "GPT-6.3 Astra · High · Fast".
 function renderModeSummary() {
   const parts = [];
@@ -727,7 +822,7 @@ $('composer').onsubmit = async (e) => {
     input.value = ''; input.style.height = 'auto';
     const sessionId = current;
     const run = await H.call('startRun', sessionId, text, cfg.model || null, runModelOptions());
-    activeRun = { runId: run.run_id, sessionId, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
+    activeRun = { runId: run.run_id, sessionId, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
     sending = false;
     setBusy(true);
     await H.stream(run.run_id);
@@ -748,6 +843,9 @@ function finishRun() {
 H.onRunEvent((runId, ev) => {
   const r = activeRun;
   if (!r || r.runId !== runId) return;
+  if (ev.event === 'subagent.start') { if (ev.child_session_id && ev.goal) subGoals.set(ev.child_session_id, shortDetail(ev.goal)); setTimeout(pollSubagents, 300); }
+  if (ev.event === 'subagent.complete') setTimeout(pollSubagents, 300);
+  if ((ev.event === 'tool.started' || ev.event === 'tool.completed') && ev.tool === 'delegate_task') setTimeout(pollSubagents, 300);
   if (ev.event === 'approval.request') r.pendingApproval = ev;
   else if (ev.event === 'approval.responded') r.pendingApproval = null;
   if (ev.event === 'message.delta' || ev.event === 'message.interim' || ev.event === 'tool.started' || ev.event === 'subagent.start' || ev.event === 'approval.request') { /* status follows below */ }
@@ -782,7 +880,9 @@ H.onRunEvent((runId, ev) => {
     case 'subagent.start': {
       const g = activityGroup(r);
       r.subs = r.subs || new Map();
-      r.subs.set(ev.subagent_id || ev.delegation_id || ev.task_index || r.subs.size, addSubagent(g, ev));
+      const card = addSubagent(g, ev);
+      r.subs.set(ev.subagent_id || ev.delegation_id || ev.task_index || r.subs.size, card);
+      if (ev.child_session_id) r.subs.set(ev.child_session_id, card);
       scroll(); break;
     }
     case 'subagent.complete': {

@@ -62,6 +62,8 @@ const api = {
   health: (c) => call(c, 'GET', '/health'),
   capabilities: (c) => call(c, 'GET', '/v1/capabilities'),
   listSessions: (c) => call(c, 'GET', '/api/sessions?limit=100'),
+  // Subagent sessions from every chat and platform (they're internal children, hidden from listSessions).
+  listSubagents: (c) => call(c, 'GET', '/api/sessions?limit=50&source=subagent&include_children=true'),
   createSession: async (c, title) => { const d = await call(c, 'POST', '/api/sessions', title ? { title } : {}); return d?.session || d; },
   renameSession: (c, id, title) => call(c, 'PATCH', `/api/sessions/${encodeURIComponent(id)}`, { title }),
   deleteSession: (c, id) => call(c, 'DELETE', `/api/sessions/${encodeURIComponent(id)}`),

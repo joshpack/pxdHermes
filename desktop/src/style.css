@@ -204,6 +204,18 @@ body.show-times .msg-time { display: inline; }
 #chat { position: relative; }
 .chat-search { margin: 6px 2px 0; padding: 7px 10px; font-size: 13px; background: rgba(0,0,0,0.2); }
 #sessionList li[hidden] { display: none; }
+.sa-count { color: var(--accent); margin-left: 4px; }
+.sa-list { list-style: none; margin: 0 0 6px; padding: 0; max-height: 38vh; overflow: auto; flex: none; }
+.sa-list li { font-size: 12.5px; }
+.sa-empty { padding: 4px 12px 6px; color: var(--faint); }
+.sa-item { position: relative; padding: 7px 10px 7px 26px; border-radius: 9px; color: var(--dim); }
+.sa-item.link { cursor: pointer; }
+.sa-item.link:hover { background: rgba(255,255,255,0.05); }
+.sa-item .sa-dot { position: absolute; left: 10px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: status-pulse 1.4s ease-in-out infinite; }
+.sa-goal { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sa-doing { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.sa-meta { color: var(--faint); font-size: 11.5px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (prefers-reduced-motion: reduce) { .sa-item .sa-dot { animation: none; } }
 .check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
 .check input { width: auto; accent-color: var(--accent); }
 select { font: inherit; color: inherit; background: rgba(0,0,0,0.25); border: 1px solid var(--line2); border-radius: 10px; padding: 9px 11px; }

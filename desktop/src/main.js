@@ -6,6 +6,8 @@ const { api, streamRun } = require('./api');
 const { Connections } = require('./connections');
 
 const conns = new Connections();
+// Test runs get a throwaway profile so they never touch the user's settings, storage or caches.
+if (process.env.PXD_HERMES_TEST_CFG) app.setPath('userData', fs.mkdtempSync(path.join(require('os').tmpdir(), 'pxd-hermes-test-')));
 
 const cfgFile = () => path.join(app.getPath('userData'), 'settings.json');
 const SECRET_KEYS = ['apiKey', 'cfClientSecret'];
