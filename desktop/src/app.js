@@ -241,15 +241,23 @@ async function openSession(id, title, source) {
   loadSessions();
   try {
     const res = await H.call('messages', id);
+    let histPlan = null;
     for (const m of res.data || []) {
+      if (m.role === 'user') histPlan = null;
+      if (m.role === 'tool' && TODO_TOOLS.has(m.tool_name)) {
+        const todos = parseTodos(m.content);
+        if (todos && todos.length) { if (!histPlan) { histPlan = makePlan(); box.append(histPlan); } renderPlan(histPlan, todos, false); histPlan._turnLast = true; }
+        continue;
+      }
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const t = textOf(m.content);
       if (t) addMsg(m.role, t, m.timestamp, m.role === 'assistant' ? (m.model || sessionModel) : undefined);
-      if ((m.tool_calls || []).length) {
+      if ((m.tool_calls || []).some((tc) => !TODO_TOOLS.has(tc.function?.name || tc.name))) {
         const g = histGroup && histGroup.isConnected && histGroup === $('messages').lastElementChild ? histGroup : (histGroup = activityGroup(null));
         g._parts.history = true; g._parts.done = true;
         for (const tc of m.tool_calls) {
           const name = tc.function?.name || tc.name || 'tool';
+          if (TODO_TOOLS.has(name)) continue;
           let args = ''; try { const a = JSON.parse(tc.function?.arguments || '{}'); args = a.name || a.command || a.path || a.query || a.url || a.goal || ''; } catch { /* plain */ }
           const row = addStep(g, name, typeof args === 'string' ? args : ''); finishStep(g, row, false);
         }
@@ -268,6 +276,7 @@ function reattachRun(id) {
   if (!r || r.sessionId !== id) return;
   r.bubble = null; r.text = ''; r.group = null; r.tools = new Map(); r.subs = new Map();
   if (r.pendingApproval) showApproval(r.runId, r.pendingApproval);
+  if (r.plan) { $('messages').querySelectorAll('.plan').forEach((x) => { if (x._turnLast) x.remove(); }); $('messages').append(r.plan); }
   if (r.thinking && !r.thinking.hidden) $('messages').append(r.thinking);
 }
 
@@ -310,6 +319,78 @@ function retryFrom(turn) {
   const text = p?.querySelector('.msg')?._raw;
   if (!text) return;
   $('input').value = text; $('composer').requestSubmit();
+}
+
+// ---------- plan: Hermes's todo_list shown as a live checklist ----------
+// Sent with every run (Hermes's /v1/runs "instructions", an extra system prompt for the turn): without it the
+// model rarely keeps a list, and the checklist is what this app shows to follow the work.
+const RUN_INSTRUCTIONS = `This chat is shown in pxdHermes, which displays your todo_list live as a checklist. Josh watches it to follow your progress, so keep it accurate:
+1. When a request needs 3 or more steps, your first response includes a todo_list call with the whole plan (short imperative items; the first in_progress, the rest pending), alongside the tool call that starts step 1.
+2. Every later response that makes tool calls ALSO includes a todo_list call with merge=true whenever a step has finished: set it completed and the next one in_progress. Never let the list fall behind the work.
+3. Before writing your final answer, make one last todo_list call (merge=true) that marks every item completed (or cancelled if dropped).
+Keep exactly one item in_progress. Skip the list entirely for quick questions and one-step tasks.`;
+const TODO_TOOLS = new Set(['todo_list', 'todo']);
+function parseTodos(content) {
+  try {
+    const d = typeof content === 'string' ? JSON.parse(content) : content;
+    const list = Array.isArray(d) ? d : d?.todos;
+    if (!Array.isArray(list)) return null;
+    return list.filter((t) => t && typeof t.content === 'string')
+      .map((t) => ({ id: String(t.id ?? ''), content: t.content, status: String(t.status || 'pending'), parent: t.parent ? String(t.parent) : '' }));
+  } catch { return null; }
+}
+// The latest full list in a chat's messages: todo_list always returns the whole current list.
+function todosFromMessages(msgs) {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m.role === 'user') return null; // only this turn's plan
+    if (m.role === 'tool' && TODO_TOOLS.has(m.tool_name)) { const t = parseTodos(m.content); if (t) return t; }
+  }
+  return null;
+}
+function makePlan() {
+  const p = el('div', 'plan'); p.setAttribute('role', 'group'); p.setAttribute('aria-label', 'Hermes’s plan');
+  const head = el('div', 'plan-head'); p._count = el('span', 'plan-n', '');
+  head.append(el('span', 'plan-title', 'Plan'), p._count);
+  p._list = el('ul', 'plan-list'); p.append(head, p._list);
+  return p;
+}
+const PLAN_MARK = { completed: '✓', cancelled: '–', in_progress: '', pending: '' };
+function renderPlan(p, todos, live) {
+  p._todos = todos;
+  p.classList.toggle('live', !!live);
+  const done = todos.filter((t) => t.status === 'completed').length;
+  const total = todos.filter((t) => t.status !== 'cancelled').length;
+  p._count.textContent = `${done} of ${total} done`;
+  p._list.replaceChildren(...todos.map((t) => {
+    const status = ['pending', 'in_progress', 'completed', 'cancelled'].includes(t.status) ? t.status : 'pending';
+    const li = el('li', `plan-item ${status}${t.parent ? ' sub' : ''}`);
+    const mark = el('span', 'plan-mark', PLAN_MARK[status]); mark.setAttribute('aria-hidden', 'true');
+    li.append(mark, el('span', 'plan-text', t.content));
+    li.setAttribute('aria-label', `${t.content}: ${status.replace('_', ' ')}`);
+    return li;
+  }));
+}
+// After a todo_list call, read the full list Hermes stored (the run stream carries no result for chat runs).
+async function refreshPlan(r, tries = 4) {
+  for (let i = 0; i < tries; i++) {
+    if (i) await new Promise((ok) => setTimeout(ok, 600));
+    let todos = null;
+    try { todos = todosFromMessages((await H.call('messages', r.sessionId)).data || []); } catch { /* try again */ }
+    if (!todos || !todos.length) continue;
+    if (r.plan && JSON.stringify(r.plan._todos) === JSON.stringify(todos) && i < tries - 1) continue;
+    if (!r.plan) r.plan = makePlan();
+    renderPlan(r.plan, todos, activeRun === r);
+    placePlan(r); scroll();
+    return;
+  }
+}
+// The plan stays pinned just above the live status line while the run works.
+function placePlan(r) {
+  if (!r.plan || !runVisible(r)) return;
+  const box = $('messages');
+  if (r.thinking && r.thinking.isConnected) { if (r.plan.nextElementSibling !== r.thinking) box.insertBefore(r.plan, r.thinking); }
+  else if (!r.plan.isConnected) box.append(r.plan);
 }
 
 // ---------- live status: what the run is doing right now ----------
@@ -604,15 +685,39 @@ function prettyModel(id) {
   return { name: out, vendor: VENDORS[vendor.toLowerCase()] || vendor };
 }
 const modelName = (id) => prettyModel(id).name || id;
+// Models a provider lists but refuses on this account. Hermes lists CommandCode's whole catalog; these were
+// tried one by one on 2026-12-19 on the Goat plan (MODEL_NOT_IN_PLAN, a broken model, or no tool calling).
+// Any model a run later reports as MODEL_NOT_IN_PLAN is added on this computer.
+const NOT_USABLE = {
+  commandcode: ['gpt-6-astra', 'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-5.6-terra',
+    'gpt-5.5', 'gpt-5.4', 'gpt-5.3-codex', 'gpt-5.4-mini', 'google/gemini-4-carbon', 'google/gemini-4-neon', 'google/gemini-4-argon',
+    'google/gemini-3.6-flash', 'google/gemini-3.5-flash', 'google/gemini-3.5-flash-lite', 'google/gemini-3.1-flash-lite', 'sakana/fugu-ultra',
+    'meta/muse-spark-1.1', 'meta/muse-wonder-1.0', 'zai-org/GLM-5.1', 'MiniMaxAI/MiniMax-M2.7', 'Qwen/Qwen3.6-Max-Preview', 'stepfun/Step-3.5-Flash',
+    'thinkingmachines/inkling', 'thinkingmachines/inkling-small', 'amazon/ergo-1.0', 'meta/muse-spark-1.3', 'meta/muse-ember'],
+  'commandcode-anthropic': ['claude-sonnet-4-6', 'claude-opus-4-7', 'claude-opus-4-8', 'claude-haiku-4-5-20251001', 'claude-fable-5-1', 'claude-fable-5',
+    'claude-opus-5', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5'],
+};
+const LOCKED_KEY = 'pxdHermes.lockedModels.v1';
+function learnedLocked() { try { return JSON.parse(localStorage.getItem(LOCKED_KEY) || '{}') || {}; } catch { return {}; } }
+function lockModel(provider, model) {
+  if (!provider || !model) return;
+  const l = learnedLocked(); l[provider] = [...new Set([...(l[provider] || []), model])];
+  localStorage.setItem(LOCKED_KEY, JSON.stringify(l));
+}
+const PROVIDER_NAMES = { 'commandcode-anthropic': 'CommandCode · Claude', commandcode: 'CommandCode · open models', 'openai-codex': 'ChatGPT Plus' };
+const provName = (p) => PROVIDER_NAMES[p?.slug] || p?.name || '';
+const PROVIDER_ORDER = ['commandcode-anthropic', 'openai-codex', 'commandcode'];
 function availableModels() {
-  const groups = [];
+  const groups = []; const learned = learnedLocked();
   for (const p of modelOptions?.providers || []) {
     if (!p.authenticated || !(p.models || []).length) continue;
-    const bad = new Set(p.unavailable_models || []);
-    const models = p.models.filter((m) => !bad.has(m));
-    if (models.length) groups.push({ provider: p.slug, name: p.name, current: p.is_current, models });
+    const bad = new Set([...(p.unavailable_models || []), ...(NOT_USABLE[p.slug] || []), ...(learned[p.slug] || [])]);
+    // CommandCode serves Claude only over its Anthropic route, which has its own group.
+    const models = p.models.filter((m) => !bad.has(m) && !(p.slug === 'commandcode' && /^claude-/i.test(m)));
+    if (models.length) groups.push({ provider: p.slug, name: PROVIDER_NAMES[p.slug] || p.name, current: p.is_current, models });
   }
-  groups.sort((a, b) => (b.current - a.current));
+  const rank = (g) => (g.current ? -1 : PROVIDER_ORDER.includes(g.provider) ? PROVIDER_ORDER.indexOf(g.provider) : PROVIDER_ORDER.length);
+  groups.sort((a, b) => rank(a) - rank(b));
   return groups;
 }
 
@@ -725,7 +830,15 @@ function renderUsage() {
   const windows = (prov?.usage?.windows || []).filter((w) => typeof w.used_percent === 'number' && w.resets_at);
   box.replaceChildren();
   const ring = $('usageRing');
-  if (!windows.length) { box.hidden = true; warn.hidden = true; ring.hidden = true; return; }
+  if (!windows.length) {
+    box.hidden = true; warn.hidden = true;
+    // Still shown, as an empty dashed ring, so the bar keeps its shape; the tooltip says why there is no figure.
+    ring.hidden = !prov; ring.className = 'usage-ring none';
+    ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', '0 100');
+    ring.title = prov ? `${provName(prov)} does not report plan usage to Hermes` : '';
+    ring.setAttribute('aria-label', ring.title);
+    return;
+  }
   box.hidden = false;
   // Always-visible ring: fills with the busiest window, green → yellow → red.
   const pcts = windows.map((w) => Math.max(0, Math.min(100, Math.round(w.used_percent))));
@@ -733,7 +846,7 @@ function renderUsage() {
   ring.hidden = false;
   ring.className = `usage-ring ${usageLevel(top)}`;
   ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', `${top} 100`);
-  ring.title = `${prov.name}\n${windows.map((w, i) => `${w.label}: ${pcts[i]}% used, ${resetText(w.resets_at)}`).join('\n')}`;
+  ring.title = `${provName(prov)}\n${windows.map((w, i) => `${w.label}: ${pcts[i]}% used, ${resetText(w.resets_at)}`).join('\n')}`;
   ring.setAttribute('aria-label', `Plan usage ${top}%`);
   const tips = [];
   for (const w of windows) {
@@ -742,9 +855,9 @@ function renderUsage() {
     const item = el('div', `usage-item ${usageLevel(pct)}`);
     const bar = el('span', 'usage-bar'); const fill = el('span', 'usage-fill'); fill.style.width = `${pct}%`; bar.append(fill);
     item.append(el('span', 'usage-lbl', label), bar, el('span', 'usage-pct', `${pct}%`));
-    item.title = `${prov.name} · ${w.label}: ${pct}% used, ${resetText(w.resets_at)}`;
+    item.title = `${provName(prov)} · ${w.label}: ${pct}% used, ${resetText(w.resets_at)}`;
     box.append(item);
-    if (pct >= USAGE_WARN) tips.push({ pct, text: `${pct >= 100 ? 'You have reached' : `You've used ${pct}% of`} your ${w.label.toLowerCase()} limit on ${prov.name}. It ${resetText(w.resets_at)}.` });
+    if (pct >= USAGE_WARN) tips.push({ pct, text: `${pct >= 100 ? 'You have reached' : `You've used ${pct}% of`} your ${w.label.toLowerCase()} limit on ${provName(prov)}. It ${resetText(w.resets_at)}.` });
   }
   tips.sort((a, b) => b.pct - a.pct);
   warn.hidden = !tips.length;
@@ -832,7 +945,7 @@ $('composer').onsubmit = async (e) => {
     $('messages').append(thinking); scroll();
     input.value = ''; input.style.height = 'auto';
     const sessionId = current;
-    const run = await H.call('startRun', sessionId, text, cfg.model || null, runModelOptions());
+    const run = await H.call('startRun', sessionId, text, cfg.model || null, runModelOptions(), RUN_INSTRUCTIONS);
     activeRun = { runId: run.run_id, sessionId, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
     sending = false;
     setBusy(true);
@@ -845,6 +958,9 @@ $('stopBtn').onclick = async () => { if (activeRun) { try { await H.call('stopRu
 function setBusy(b) { $('sendBtn').hidden = b; $('stopBtn').hidden = !b; }
 function finishRun() {
   setTimeout(loadModels, 1500); // usage moves after each reply
+  const done = activeRun;
+  if (done?.plan) { done.plan.classList.remove('live'); }
+  if (done?.sawPlan && runVisible(done)) refreshPlan(done, 2).then(() => done.plan?.classList.remove('live'));
   closeGroup(activeRun);
   stopStatus(activeRun?.thinking);
   if (activeRun?.bubble) activeRun.bubble.classList.remove('streaming');
@@ -878,11 +994,13 @@ H.onRunEvent((runId, ev) => {
     case 'tool.started': {
       if (r.bubble) r.bubble.classList.remove('streaming');
       r.bubble = null; r.text = '';
+      if (TODO_TOOLS.has(ev.tool)) { r.sawPlan = true; break; } // drawn as the plan checklist instead
       const g = activityGroup(r);
       r.tools.set(ev.tool_call_id || ev.tool, { g, row: addStep(g, ev.tool, ev.preview) });
       scroll(); break;
     }
     case 'tool.completed': {
+      if (TODO_TOOLS.has(ev.tool)) { r.sawPlan = true; refreshPlan(r); break; }
       const key = ev.tool_call_id || ev.tool;
       const t = r.tools.get(key) || [...r.tools.entries()].find(([, v]) => v.row._name === ev.tool)?.[1];
       if (t) { finishStep(t.g, t.row, !!ev.error, ev.preview, ev.duration); r.tools.delete(t === r.tools.get(key) ? key : [...r.tools.keys()].find((k) => r.tools.get(k) === t)); }
@@ -919,6 +1037,7 @@ H.onRunEvent((runId, ev) => {
       }
       finishRun(); break;
     case 'run.failed': case 'run.interrupted':
+      if (/MODEL_NOT_IN_PLAN/.test(ev.error || '')) lockModel(cfg.model?.provider || modelOptions?.provider, r.model);
       $('messages').append(el('div', 'error', ev.error || 'The run failed.')); finishRun(); break;
     case 'run.cancelled': $('messages').append(el('div', 'note', 'Stopped.')); finishRun(); break;
     case 'client.error': $('messages').append(el('div', 'error', ev.error)); finishRun(); break;
@@ -926,6 +1045,7 @@ H.onRunEvent((runId, ev) => {
     default: break;
   }
   if (activeRun === r && r.thinking && !r.thinking.hidden && $('messages').lastElementChild !== r.thinking) $('messages').append(r.thinking);
+  if (activeRun === r) placePlan(r);
   scroll();
 });
 

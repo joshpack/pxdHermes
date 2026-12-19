@@ -63,12 +63,26 @@ function start(port = 0, key = 'testkey') {
       const ev = (name, f = {}) => res.write(`data: ${JSON.stringify({ event: name, run_id: runId, timestamp: Date.now() / 1000, ...f })}\n\n`);
       const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
       ev('run.started');
+      // todo_list as Hermes stores it: the run stream carries no result, the full list is in the chat's messages.
+      const plan = (st) => [['1', 'Read the PR workflow'], ['2', 'Check the test logs'], ['3', 'Clean up /tmp/x']].map(([id, content], i) => ({ id, content, status: st[i] }));
+      const todo = async (callId, st, merge) => {
+        ev('tool.started', { tool: 'todo_list', preview: `${merge ? 'updating' : 'planning'} 3 task(s)`, tool_call_id: callId });
+        const items = plan(st);
+        msgs.get(r.session_id)?.push(
+          { role: 'assistant', content: '', tool_calls: [{ id: callId, type: 'function', function: { name: 'todo_list', arguments: JSON.stringify({ todos: items, merge }) } }] },
+          { role: 'tool', tool_name: 'todo_list', tool_call_id: callId, content: JSON.stringify({ todos: items, revision: 1, summary: { total: 3 } }) });
+        ev('tool.completed', { tool: 'todo_list', duration: 0, error: false, preview: '', tool_call_id: callId });
+        await wait(Number(process.env.MOCK_PLAN_MS || 300));
+      };
+      if (!r.planned) msgs.get(r.session_id)?.push({ role: 'user', content: r.input });
+      await todo('p1', ['in_progress', 'pending', 'pending'], false);
       for (const d of ['Let me ', 'check.']) { ev('message.delta', { delta: d }); await wait(20); }
       ev("tool.started", { tool: "skill_view", preview: "github-pr-workflow", tool_call_id: "c1" });
       await wait(20);
       ev("tool.completed", { tool: "skill_view", duration: 0.2, error: false, preview: "skill text", tool_call_id: "c1" });
       // Real chat runs carry no subagent.* events (gateway/session_api_turn.py wires only tool start/complete),
       // so a subagent shows up as a delegate_task call plus a child session in the subagent listing.
+      await todo('p2', ['completed', 'in_progress', 'pending'], true);
       ev('tool.started', { tool: 'delegate_task', preview: 'Check the test logs', tool_call_id: 'c2' });
       const subId = `sub_${runId}`; const t0 = Date.now() / 1000;
       sessions.set(subId, { id: subId, source: 'subagent', model: 'gpt-6-luna', parent_session_id: r.session_id, started_at: t0, last_active: t0, ended_at: null,
@@ -80,6 +94,7 @@ function start(port = 0, key = 'testkey') {
       Object.assign(sessions.get(subId), { ended_at: Date.now() / 1000, end_reason: 'agent_close', tool_call_count: 3 });
       lastRun.subagentLive = false;
       ev('tool.completed', { tool: 'delegate_task', duration: 1.5, error: false, preview: 'Logs are clean.', tool_call_id: 'c2' });
+      await todo('p3', ['completed', 'completed', 'in_progress'], true);
       ev('tool.started', { tool: 'terminal', preview: 'rm -rf /tmp/x' });
       await wait(300);
       res.write(': keepalive\n\n');
@@ -91,7 +106,8 @@ function start(port = 0, key = 'testkey') {
       ev('approval.responded', { choice });
       ev('tool.completed', { tool: 'terminal', duration: 0.1, error: choice === 'deny', preview: choice === 'deny' ? 'BLOCKED: denied' : 'ok' });
       const out = `Done (${choice}).\n\n### Fallback Chain (ordered)\n\n| Order | Provider | Model |\n|---|---|---|\n| 1 | \`openrouter\` (free) | \`nemotron\` |\n| 2 | \`custom\` | **glm-5.3** |\n\n- item one\n- item two\n\n\`\`\`python\ndef hi():\n    return 1\n\`\`\`\n\n[link](https://example.com) <img src=x onerror=alert(1)><script>alert(2)</script>`;
-      msgs.get(r.session_id)?.push({ role: 'user', content: r.input }, { role: 'assistant', content: out });
+      await todo('p4', ['completed', 'completed', 'completed'], true);
+      msgs.get(r.session_id)?.push({ role: 'assistant', content: out });
       ev('run.completed', { output: out, runtime: { provider: 'openai-codex', model: 'gpt-6.3-astra-served', route_source: 'raw_request' } });
       res.end(': stream closed\n\n');
       return undefined;
@@ -112,6 +128,11 @@ function start(port = 0, key = 'testkey') {
       { slug: 'openai-codex', name: 'ChatGPT or Codex Subscription', is_current: true, authenticated: true, models: ['gpt-6.2-sol', 'gpt-6.3-astra'],
         capabilities: { 'gpt-6.2-sol': { fast: false, reasoning: false }, 'gpt-6.3-astra': { fast: true, reasoning: true, ultrafast: true, can_disable_reasoning: true, persistent_reasoning: true } }, usage: { windows: [{ label: 'Session', used_percent: 6, resets_at: new Date(Date.now() + 3 * 3600e3).toISOString(), scope: 'account' }, { label: 'Weekly', used_percent: 85, resets_at: new Date(Date.now() + 5 * 86400e3).toISOString(), scope: 'account' }] } },
       { slug: 'openrouter', name: 'OpenRouter', is_current: false, authenticated: true, models: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'locked/model'], unavailable_models: ['locked/model'] },
+      // CommandCode as Hermes lists it: the whole catalog, Claude on both routes, models the plan refuses included.
+      { slug: 'commandcode', name: 'CommandCode', is_current: false, authenticated: true, models: ['deepseek/deepseek-v4-flash', 'gpt-5.5', 'claude-sonnet-5-5'],
+        capabilities: { 'deepseek/deepseek-v4-flash': { fast: false, reasoning: true } }, usage: { accounts: [{ windows: [] }] } },
+      { slug: 'commandcode-anthropic', name: 'CommandCode (Anthropic)', is_current: false, authenticated: true, models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5'],
+        capabilities: { 'claude-sonnet-5-5': { fast: false, reasoning: true }, 'claude-haiku-5-5': { fast: false, reasoning: true } } },
       { slug: 'anthropic', name: 'Anthropic', authenticated: false, models: [] }] });
     if (p === '/v1/capabilities') return send(200, { features: { run_approval_response: true, audio_api: false } });
     if (p === '/v1/skills') return send(200, [{ name: 'github', description: 'GitHub work', category: 'dev' }]);

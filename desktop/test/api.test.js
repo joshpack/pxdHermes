@@ -14,7 +14,7 @@ test('SSE parser handles split frames, comments and multi-frame chunks', () => {
 });
 
 test('full chat flow against mock Hermes', async () => {
-  const { server, port, seen } = await start();
+  const { server, port, seen, lastRun } = await start();
   const cfg = { baseUrl: `http://127.0.0.1:${port}/`, apiKey: 'testkey', cfClientId: 'cid', cfClientSecret: 'csec' };
   try {
     await assert.rejects(api.listSessions({ ...cfg, apiKey: 'wrong' }), /401/);
@@ -23,7 +23,8 @@ test('full chat flow against mock Hermes', async () => {
     await api.renameSession(cfg, s.id, 'Renamed');
     assert.ok((await api.listSessions(cfg)).data.some((x) => x.title === 'Renamed'));
 
-    const run = await api.startRun(cfg, s.id, 'clean tmp');
+    const run = await api.startRun(cfg, s.id, 'clean tmp', null, null, 'Keep a todo list.');
+    assert.strictEqual(lastRun.body.instructions, 'Keep a todo list.');
     const events = [];
     await streamRun(cfg, run.run_id, (ev) => {
       events.push(ev);
@@ -33,11 +34,14 @@ test('full chat flow against mock Hermes', async () => {
         api.approve(cfg, run.run_id, 'once', ev.request_id || ev.prompt_id);
       }
     });
-    const names = events.map((e) => e.event);
+    const names = events.filter((e) => e.tool !== 'todo_list').map((e) => e.event);
     assert.deepStrictEqual(names, ['run.started', 'message.delta', 'message.delta', 'tool.started', 'tool.completed', 'tool.started', 'tool.completed', 'tool.started',
       'approval.request', 'approval.responded', 'tool.completed', 'run.completed']);
+    assert.strictEqual(events.filter((e) => e.tool === 'todo_list' && e.event === 'tool.completed').length, 4);
     assert.ok(events.at(-1).output.startsWith('Done (once).'));
-    assert.strictEqual((await api.messages(cfg, s.id)).data.length, 2);
+    const stored = (await api.messages(cfg, s.id)).data;
+    assert.strictEqual(stored.filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content)).length, 2);
+    assert.deepStrictEqual(JSON.parse(stored.filter((m) => m.tool_name === 'todo_list').at(-1).content).todos.map((t) => t.status), ['completed', 'completed', 'completed']);
 
     // Cloudflare Access headers go on every request when set.
     const last = seen.at(-1).headers;

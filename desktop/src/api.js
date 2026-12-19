@@ -69,8 +69,9 @@ const api = {
   deleteSession: (c, id) => call(c, 'DELETE', `/api/sessions/${encodeURIComponent(id)}`),
   messages: (c, id) => call(c, 'GET', `/api/sessions/${encodeURIComponent(id)}/messages`),
   // modelOptions is the gateway's per-run model_options: { reasoning: { effort } | { enabled: false }, fast, service_tier }.
-  startRun: (c, sessionId, input, model, modelOptions) => call(c, 'POST', '/v1/runs',
+  startRun: (c, sessionId, input, model, modelOptions, instructions) => call(c, 'POST', '/v1/runs',
     { input, session_id: sessionId, ...(model?.model ? { model: model.model, provider: model.provider } : {}),
+      ...(typeof instructions === 'string' && instructions.trim() ? { instructions } : {}),
       ...(modelOptions && typeof modelOptions === 'object' && Object.keys(modelOptions).length ? { model_options: modelOptions } : {}) }),
   stopRun: (c, runId) => call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {}),
   approve: async (c, runId, choice, requestId) => {
