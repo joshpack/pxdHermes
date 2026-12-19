@@ -1,0 +1,89 @@
+// Small stand-in for the Hermes 1.0.7 API server, using the event and response shapes from its source.
+// Run alone with: node test/mock-hermes.js 8642 testkey
+'use strict';
+const http = require('http');
+
+function start(port = 0, key = 'testkey') {
+  const sessions = new Map([['s1', { id: 's1', title: 'First chat', source: 'api_server', message_count: 2 }]]);
+  const msgs = new Map([['s1', [
+    { id: 1, role: 'user', content: 'hello' }, { id: 2, role: 'assistant', content: 'Hi! ```\ncode\n```' }]]]);
+  const jobs = [{ id: 'j1', name: 'Daily check', prompt: 'check disk', schedule_display: 'every 1d', enabled: true }];
+  const runs = new Map();
+  const seen = [];
+
+  const server = http.createServer(async (req, res) => {
+    seen.push({ method: req.method, url: req.url, headers: req.headers });
+    const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (req.url !== '/health' && req.headers.authorization !== `Bearer ${key}`) return send(401, { error: { message: 'Invalid API key' } });
+    let body = '';
+    for await (const c of req) body += c;
+    const json = body ? JSON.parse(body) : {};
+    const u = new URL(req.url, 'http://x');
+    const p = u.pathname;
+    let m;
+    if (p === '/health') return send(200, { status: 'ok' });
+    if (p === '/api/sessions' && req.method === 'GET') return send(200, { object: 'list', data: [...sessions.values()] });
+    if (p === '/api/sessions' && req.method === 'POST') {
+      const id = `api_${sessions.size + 1}`; const s = { id, title: json.title || null, message_count: 0 };
+      sessions.set(id, s); msgs.set(id, []); return send(201, s);
+    }
+    if ((m = p.match(/^\/api\/sessions\/([^/]+)$/))) {
+      const id = decodeURIComponent(m[1]);
+      if (!sessions.has(id)) return send(404, { error: { message: 'Session not found' } });
+      if (req.method === 'PATCH') { Object.assign(sessions.get(id), json); return send(200, sessions.get(id)); }
+      if (req.method === 'DELETE') { sessions.delete(id); return send(200, { deleted: true }); }
+      return send(200, sessions.get(id));
+    }
+    if ((m = p.match(/^\/api\/sessions\/([^/]+)\/messages$/))) { const id = decodeURIComponent(m[1]); if (!sessions.has(id)) return send(404, { error: { message: "Session not found" } }); return send(200, { object: "list", data: msgs.get(id) }); }
+    if (p === '/v1/runs' && req.method === 'POST') {
+      const id = `run_${runs.size + 1}`; runs.set(id, { input: json.input, session_id: json.session_id, approved: null });
+      return send(202, { run_id: id, status: 'started' });
+    }
+    if ((m = p.match(/^\/v1\/runs\/([^/]+)\/approval$/))) {
+      const r = runs.get(m[1]); if (!r?.waiting) return send(409, { error: { message: 'Run has no pending approval' } });
+      r.waiting(json.choice); return send(200, { object: 'hermes.run.approval_response', run_id: m[1], choice: json.choice, resolved: 1 });
+    }
+    if ((m = p.match(/^\/v1\/runs\/([^/]+)\/stop$/))) { const r = runs.get(m[1]); if (r) r.stopped = true; return send(200, { status: 'stopping' }); }
+    if ((m = p.match(/^\/v1\/runs\/([^/]+)\/events$/))) {
+      const runId = m[1]; const r = runs.get(runId);
+      if (!r) return send(404, { error: { message: 'Run not found' } });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const ev = (name, f = {}) => res.write(`data: ${JSON.stringify({ event: name, run_id: runId, timestamp: Date.now() / 1000, ...f })}\n\n`);
+      const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+      ev('run.started');
+      for (const d of ['Let me ', 'check.']) { ev('message.delta', { delta: d }); await wait(20); }
+      ev('tool.started', { tool: 'terminal', preview: 'rm -rf /tmp/x' });
+      res.write(': keepalive\n\n');
+      const choice = await new Promise((ok) => {
+        r.waiting = ok;
+        ev('approval.request', { command: 'rm -rf /tmp/x', description: 'recursive delete', choices: ['once', 'session', 'always', 'deny'], request_id: 'req1' });
+      });
+      ev('approval.responded', { choice });
+      ev('tool.completed', { tool: 'terminal', duration: 0.1, error: choice === 'deny', preview: choice === 'deny' ? 'BLOCKED: denied' : 'ok' });
+      const out = `Done (${choice}).`;
+      msgs.get(r.session_id)?.push({ role: 'user', content: r.input }, { role: 'assistant', content: out });
+      ev('run.completed', { output: out });
+      res.end(': stream closed\n\n');
+      return undefined;
+    }
+    if (p === '/api/jobs' && req.method === 'GET') return send(200, { jobs });
+    if (p === '/api/jobs' && req.method === 'POST') {
+      if (!json.name) return send(400, { error: 'Name is required' });
+      const j = { id: `j${jobs.length + 1}`, enabled: true, ...json }; jobs.push(j); return send(200, { job: j });
+    }
+    if ((m = p.match(/^\/api\/jobs\/([^/]+)\/(pause|resume|run)$/))) {
+      const j = jobs.find((x) => x.id === m[1]); if (!j) return send(404, { error: 'Job not found' });
+      if (m[2] !== 'run') j.enabled = m[2] === 'resume'; return send(200, { job: j });
+    }
+    if ((m = p.match(/^\/api\/jobs\/([^/]+)$/)) && req.method === 'DELETE') {
+      const i = jobs.findIndex((x) => x.id === m[1]); jobs.splice(i, 1); return send(200, { ok: true });
+    }
+    if (p === '/v1/skills') return send(200, [{ name: 'github', description: 'GitHub work', category: 'dev' }]);
+    if (p === '/v1/toolsets') return send(200, [{ name: 'core', label: 'Core', description: 'Files and terminal', enabled: true }]);
+    return send(404, { error: { message: `no route ${req.method} ${p}` } });
+  });
+  return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok({ server, port: server.address().port, seen, jobs })));
+}
+
+module.exports = { start };
+if (require.main === module) start(Number(process.argv[2] || 8642), process.argv[3] || 'testkey').then((s) => console.log(`mock Hermes on ${s.port}`));

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+<title>pxd Hermes</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav id="rail">
+  <div class="brand">pxd Hermes</div>
+  <button data-tab="chat" class="tab active">Chat</button>
+  <button data-tab="jobs" class="tab">Jobs</button>
+  <button data-tab="skills" class="tab">Skills</button>
+  <button data-tab="settings" class="tab">Settings</button>
+  <div id="conn" class="conn">Not connected</div>
+</nav>
+
+<section id="chat" class="page active">
+  <aside id="sessions">
+    <button id="newChat" class="primary">New chat</button>
+    <ul id="sessionList"></ul>
+  </aside>
+  <main id="conv">
+    <header id="convHead"><span id="convTitle">No chat selected</span>
+      <span class="actions"><button id="renameBtn">Rename</button><button id="deleteBtn" class="danger">Delete</button></span>
+    </header>
+    <div id="messages"></div>
+    <form id="composer">
+      <textarea id="input" rows="3" placeholder="Message Hermes  (Enter to send, Shift+Enter for a new line)"></textarea>
+      <button id="sendBtn" class="primary" type="submit">Send</button>
+      <button id="stopBtn" type="button" hidden>Stop</button>
+    </form>
+  </main>
+</section>
+
+<section id="jobs" class="page">
+  <h2>Scheduled jobs <button id="refreshJobs">Refresh</button></h2>
+  <form id="jobForm" class="card">
+    <input id="jobName" placeholder="Name" required>
+    <input id="jobSchedule" placeholder="Schedule, e.g. every 1h or 0 9 * * *" required>
+    <textarea id="jobPrompt" rows="2" placeholder="What should Hermes do?" required></textarea>
+    <button class="primary" type="submit">Add job</button>
+  </form>
+  <div id="jobList"></div>
+</section>
+
+<section id="skills" class="page">
+  <h2>Skills and toolsets <button id="refreshSkills">Refresh</button></h2>
+  <div id="skillList"></div>
+</section>
+
+<section id="settings" class="page">
+  <h2>Connection</h2>
+  <form id="cfgForm" class="card">
+    <label>Server address<input id="baseUrl" placeholder="https://hermes.example.com or http://hermes.local:8642"></label>
+    <label>Hermes API key<input id="apiKey" type="password" autocomplete="off"></label>
+    <label>Cloudflare Access client ID <small>(only for a Cloudflare address)</small><input id="cfClientId" autocomplete="off"></label>
+    <label>Cloudflare Access client secret<input id="cfClientSecret" type="password" autocomplete="off"></label>
+    <div><button class="primary" type="submit">Save and test</button> <span id="cfgStatus"></span></div>
+  </form>
+  <p class="hint">Keys are stored encrypted with Windows' own protection for your account.</p>
+</section>
+<script src="app.js"></script>
+</body>
+</html>

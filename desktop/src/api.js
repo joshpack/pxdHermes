@@ -1,0 +1,83 @@
+// Hermes API server client (shared by main process and tests). No Electron imports here.
+'use strict';
+
+function headers(cfg, extra = {}) {
+  const h = { 'Content-Type': 'application/json', ...extra };
+  if (cfg.apiKey) h.Authorization = `Bearer ${cfg.apiKey}`;
+  if (cfg.cfClientId && cfg.cfClientSecret) {
+    h['CF-Access-Client-Id'] = cfg.cfClientId;
+    h['CF-Access-Client-Secret'] = cfg.cfClientSecret;
+  }
+  return h;
+}
+
+function url(cfg, path) {
+  return cfg.baseUrl.replace(/\/+$/, '') + path;
+}
+
+async function call(cfg, method, path, body) {
+  const res = await fetch(url(cfg, path), {
+    method, headers: headers(cfg), body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
+  if (!res.ok) {
+    const msg = data?.error?.message || data?.error || data?.message || text || res.statusText;
+    const err = new Error(`${res.status}: ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+// Parse an SSE byte stream; calls onEvent(obj) for each JSON data frame.
+function makeSseParser(onEvent) {
+  let buf = '';
+  return (chunk) => {
+    buf += chunk;
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const frame = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const data = frame.split('\n').filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).replace(/^ /, '')).join('\n');
+      if (!data) continue;
+      try { onEvent(JSON.parse(data)); } catch { /* ignore bad frame */ }
+    }
+  };
+}
+
+async function streamRun(cfg, runId, onEvent, signal) {
+  const res = await fetch(url(cfg, `/v1/runs/${encodeURIComponent(runId)}/events`), {
+    headers: headers(cfg, { Accept: 'text/event-stream' }), signal,
+  });
+  if (!res.ok) throw new Error(`${res.status}: could not open event stream`);
+  const parse = makeSseParser(onEvent);
+  const dec = new TextDecoder();
+  for await (const chunk of res.body) parse(dec.decode(chunk, { stream: true }));
+}
+
+const api = {
+  health: (c) => call(c, 'GET', '/health'),
+  capabilities: (c) => call(c, 'GET', '/v1/capabilities'),
+  listSessions: (c) => call(c, 'GET', '/api/sessions?limit=100'),
+  createSession: (c, title) => call(c, 'POST', '/api/sessions', title ? { title } : {}),
+  renameSession: (c, id, title) => call(c, 'PATCH', `/api/sessions/${encodeURIComponent(id)}`, { title }),
+  deleteSession: (c, id) => call(c, 'DELETE', `/api/sessions/${encodeURIComponent(id)}`),
+  messages: (c, id) => call(c, 'GET', `/api/sessions/${encodeURIComponent(id)}/messages`),
+  startRun: (c, sessionId, input) => call(c, 'POST', '/v1/runs', { input, session_id: sessionId }),
+  stopRun: (c, runId) => call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {}),
+  approve: (c, runId, choice, requestId) =>
+    call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/approval`,
+      requestId ? { choice, request_id: requestId } : { choice }),
+  listJobs: (c) => call(c, 'GET', '/api/jobs?include_disabled=true'),
+  createJob: (c, job) => call(c, 'POST', '/api/jobs', job),
+  jobAction: (c, id, action) => call(c, 'POST', `/api/jobs/${encodeURIComponent(id)}/${action}`, {}),
+  deleteJob: (c, id) => call(c, 'DELETE', `/api/jobs/${encodeURIComponent(id)}`),
+  skills: (c) => call(c, 'GET', '/v1/skills'),
+  toolsets: (c) => call(c, 'GET', '/v1/toolsets'),
+  models: (c) => call(c, 'GET', '/api/model/options'),
+};
+
+module.exports = { api, streamRun, makeSseParser, headers };

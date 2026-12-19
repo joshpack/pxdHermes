@@ -1,0 +1,61 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const { api, streamRun, makeSseParser } = require('../src/api');
+const { start } = require('./mock-hermes');
+
+test('SSE parser handles split frames, comments and multi-frame chunks', () => {
+  const got = [];
+  const p = makeSseParser((e) => got.push(e));
+  p('data: {"event":"a"}\n\n: keepalive\n\ndata: {"ev');
+  p('ent":"b"}\n');
+  p('\nevent: x\ndata: {"event":"c"}\n\n');
+  assert.deepStrictEqual(got.map((e) => e.event), ['a', 'b', 'c']);
+});
+
+test('full chat flow against mock Hermes', async () => {
+  const { server, port, seen } = await start();
+  const cfg = { baseUrl: `http://127.0.0.1:${port}/`, apiKey: 'testkey', cfClientId: 'cid', cfClientSecret: 'csec' };
+  try {
+    await assert.rejects(api.listSessions({ ...cfg, apiKey: 'wrong' }), /401/);
+    assert.strictEqual((await api.health(cfg)).status, 'ok');
+    const s = await api.createSession(cfg);
+    await api.renameSession(cfg, s.id, 'Renamed');
+    assert.ok((await api.listSessions(cfg)).data.some((x) => x.title === 'Renamed'));
+
+    const run = await api.startRun(cfg, s.id, 'clean tmp');
+    const events = [];
+    await streamRun(cfg, run.run_id, (ev) => {
+      events.push(ev);
+      if (ev.event === 'approval.request') api.approve(cfg, run.run_id, 'once', ev.request_id);
+    });
+    const names = events.map((e) => e.event);
+    assert.deepStrictEqual(names, ['run.started', 'message.delta', 'message.delta', 'tool.started',
+      'approval.request', 'approval.responded', 'tool.completed', 'run.completed']);
+    assert.strictEqual(events.at(-1).output, 'Done (once).');
+    assert.strictEqual((await api.messages(cfg, s.id)).data.length, 2);
+
+    // Cloudflare Access headers go on every request when set.
+    const last = seen.at(-1).headers;
+    assert.strictEqual(last['cf-access-client-id'], 'cid');
+    assert.strictEqual(last['cf-access-client-secret'], 'csec');
+
+    await api.deleteSession(cfg, s.id);
+    await assert.rejects(api.messages(cfg, s.id), /404/);
+  } finally { server.close(); }
+});
+
+test('jobs and skills', async () => {
+  const { server, port } = await start();
+  const cfg = { baseUrl: `http://127.0.0.1:${port}`, apiKey: 'testkey' };
+  try {
+    await assert.rejects(api.createJob(cfg, { schedule: 'every 1h', prompt: 'x' }), /Name is required/);
+    await api.createJob(cfg, { name: 'n', schedule: 'every 1h', prompt: 'x' });
+    await api.jobAction(cfg, 'j2', 'pause');
+    const jobs = (await api.listJobs(cfg)).jobs;
+    assert.strictEqual(jobs.find((j) => j.id === 'j2').enabled, false);
+    await api.deleteJob(cfg, 'j2');
+    assert.strictEqual((await api.listJobs(cfg)).jobs.length, 1);
+    assert.strictEqual((await api.skills(cfg))[0].name, 'github');
+  } finally { server.close(); }
+});
