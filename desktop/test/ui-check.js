@@ -66,6 +66,35 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("document.querySelector('#accentPresets button:nth-child(2)')?.click()");
     check('preset updates the live accent and selection', await js("document.querySelector('#accentPresets button:nth-child(2)')?.getAttribute('aria-pressed') === 'true' && getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() === '#65a5fa'"));
     await shot('desktop-appearance.png');
+    const wallpapers = ['Matrix Rain', 'Neural Bloom', 'Inference Grid'];
+    for (const name of wallpapers) {
+      const find = `[...document.querySelectorAll('#bgGrid button')].find(b => b.textContent === ${JSON.stringify(name)})`;
+      const layer = "document.querySelector('#bgLayer')";
+      check(`${name} is in the picker`, await js(`!!(${find})`));
+      if (!(await js(`!!(${find})`))) continue;
+      await js(`(${find}).click()`);
+      await waitFor(`${layer}.getAnimations({subtree:true}).some(a => a.playState === 'running') && (${find}).getAttribute('aria-pressed') === 'true'`, name);
+      check(`${name} artwork loads`, await js(`new Promise(resolve => { const image = new Image(); image.onload = () => resolve(image.naturalWidth > 0); image.onerror = () => resolve(false); image.src = getComputedStyle(${layer}, '::before').backgroundImage.slice(5, -2); })`));
+      const transform = `getComputedStyle(${layer}, '::before').transform`;
+      const first = await js(transform);
+      await sleep(240);
+      check(`${name} moves`, await js(transform) !== first);
+      await js("document.querySelector('[data-tab=chat]').click()");
+      await shot(`background-${name.toLowerCase().replaceAll(' ', '-')}.png`);
+      await js("document.querySelector('[data-tab=settings]').click()");
+    }
+    check('Appearance offers a motion toggle', await js("!!document.querySelector('#bgMotion')"));
+    if (await js("!!document.querySelector('#bgMotion')")) {
+      await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      check('OS reduced motion keeps artwork but removes animation', await js("getComputedStyle(document.querySelector('#bgLayer'), '::before').animationName === 'none' && getComputedStyle(document.querySelector('#bgLayer'), '::before').backgroundImage !== 'none'"));
+      await cdp('Emulation.setEmulatedMedia', { features: [] });
+      await js("document.querySelector('#bgMotion').click()");
+      await waitFor("document.querySelector('#bgLayer').classList.contains('still')", 'motion preference applied');
+      check('motion can be disabled in Appearance', await js("getComputedStyle(document.querySelector('#bgLayer'), '::before').animationName === 'none'"));
+      await js("[...document.querySelectorAll('#bgGrid button')].find(b => b.textContent === 'None').click()");
+      await waitFor("document.querySelector('#bgGrid .none').getAttribute('aria-pressed') === 'true'", 'None selected');
+      check('None clears the wallpaper and motion', await js("getComputedStyle(document.querySelector('#bgLayer'), '::before').backgroundImage === 'none' && document.querySelector('#bgLayer').style.backgroundImage === 'none'"));
+    }
     await js("(() => { const p = document.querySelector('#accentPicker'); if (p) { p.value = '#864add'; p.dispatchEvent(new Event('change')); } })()");
     check('custom picker sets an exact color', await js("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() === '#864add' && !document.querySelector('#accentPresets button[aria-pressed=true]')"));
     const customAccentApplied = `(() => {

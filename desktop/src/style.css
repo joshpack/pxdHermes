@@ -9,6 +9,19 @@
 html, body { height: 100%; }
 body { margin: 0; display: flex; background: var(--bg); color: var(--text); font: 14.5px/1.55 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
 #bgLayer { position: fixed; inset: 0; background-size: cover; background-position: center; opacity: 0.5; pointer-events: none; z-index: 0; transition: opacity .2s; }
+#bgLayer { overflow: hidden; }
+#bgLayer[data-scene]:not([data-scene=""])::before {
+  content: ''; position: absolute; inset: -9%; background: var(--scene) center / cover no-repeat;
+  animation: var(--drift) infinite alternate ease-in-out;
+}
+#bgLayer[data-scene="matrix-rain"] { --drift: matrix-drift 28s; }
+#bgLayer[data-scene="neural-bloom"] { --drift: bloom-drift 36s; }
+#bgLayer[data-scene="inference-grid"] { --drift: inference-drift 32s; }
+@keyframes matrix-drift { from { transform: translateY(-7%); } to { transform: translateY(7%); } }
+@keyframes bloom-drift { from { transform: translate(-3%, 2%) scale(1); } to { transform: translate(3%, -2%) scale(1.11) rotate(2deg); } }
+@keyframes inference-drift { from { transform: translate(5%, -3%); } to { transform: translate(-5%, 3%) scale(1.03); } }
+#bgLayer.still[data-scene]:not([data-scene=""])::before { animation: none; }
+@media (prefers-reduced-motion: reduce) { #bgLayer[data-scene]:not([data-scene=""])::before { animation: none; } }
 aside, .page { position: relative; z-index: 1; }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; border-radius: 10px; border: 1px solid var(--line2); background: rgba(255,255,255,0.04); padding: 7px 14px; transition: background .15s, border-color .15s; }

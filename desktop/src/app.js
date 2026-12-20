@@ -20,6 +20,9 @@ const BACKGROUNDS = [
   { id: 'waves', name: 'Data waves', file: 'backgrounds/waves.svg' },
   { id: 'constellation', name: 'Constellation', file: 'backgrounds/constellation.svg' },
   { id: 'tokens', name: 'Tokens', file: 'backgrounds/tokens.svg' },
+  { id: 'matrix-rain', name: 'Matrix Rain', file: 'backgrounds/matrix-rain.svg', animated: true },
+  { id: 'neural-bloom', name: 'Neural Bloom', file: 'backgrounds/neural-bloom.svg', animated: true },
+  { id: 'inference-grid', name: 'Inference Grid', file: 'backgrounds/inference-grid.svg', animated: true },
 ];
 
 // From `hermes --help` (v1.0.7). These run in a terminal on the Hermes machine.
@@ -148,20 +151,28 @@ async function applyBackground() {
   const layer = $('bgLayer');
   const b = BACKGROUNDS.find((x) => x.id === cfg.bg);
   let url = null;
-  if (cfg.bg === 'custom') url = await H.customBg();
-  else if (b?.file) url = b.file;
+  if (cfg.bg === 'custom') {
+    url = await H.customBg();
+    if (cfg.bg !== 'custom') return;
+  } else if (b?.file && !b.animated) url = b.file;
+  layer.dataset.scene = b?.animated ? b.id : '';
+  layer.classList.toggle('still', cfg.bgMotion === false);
+  if (b?.animated) layer.style.setProperty('--scene', `url("${b.file}")`);
+  else layer.style.removeProperty('--scene');
   layer.style.backgroundImage = url ? `url("${url}")` : 'none';
   layer.style.opacity = (cfg.bgOpacity ?? 55) / 100;
   document.documentElement.style.setProperty('--glass', ((cfg.glass ?? 82) / 100).toFixed(2));
 }
 
 async function buildBgGrid() {
-  const grid = $('bgGrid'); grid.replaceChildren();
+  const grid = $('bgGrid');
   const custom = await H.customBg();
+  grid.replaceChildren();
   const opts = [...BACKGROUNDS, ...(custom ? [{ id: 'custom', name: 'Your image', url: custom }] : [])];
   for (const b of opts) {
     const o = el('button', `bg-opt${b.id === 'none' ? ' none' : ''}${(cfg.bg || 'neural') === b.id ? ' sel' : ''}`);
     o.type = 'button';
+    o.setAttribute('aria-pressed', String((cfg.bg || 'neural') === b.id));
     if (b.file || b.url) o.style.backgroundImage = `url("${b.url || b.file}")`;
     o.append(el('span', null, b.name));
     o.onclick = () => saveAppearance({ bg: b.id });
@@ -179,6 +190,8 @@ async function saveAppearance(patch) {
   await applyBackground();
   if ('bg' in patch) buildBgGrid();
 }
+
+$('bgMotion').addEventListener('change', () => saveAppearance({ bgMotion: $('bgMotion').checked }));
 
 function applyChatPrefs() {
   document.documentElement.style.setProperty('--chat-size', `${cfg.fontSize ?? 15}px`);
@@ -1940,6 +1953,7 @@ async function loadSettings() {
   for (const k of ['baseUrl', 'apiKey', 'cfClientId', 'cfClientSecret', 'sshHost', 'sshUser', 'sshKey']) $(k).value = cfg[k] || '';
   $('fontSize').value = cfg.fontSize ?? 15; $('fontSizeVal').textContent = `${$('fontSize').value}px`;
   $('showTimes').checked = !!cfg.showTimes; applyChatPrefs();
+  $('bgMotion').checked = cfg.bgMotion !== false;
   $('bgOpacity').value = cfg.bgOpacity ?? 55; $('bgOpacityVal').textContent = `${$('bgOpacity').value}%`;
   $('glass').value = cfg.glass ?? 82; $('glassVal').textContent = `${$('glass').value}%`;
   await applyBackground(); buildBgGrid();
