@@ -2,7 +2,7 @@
 // Uses the real Connections.parseHosted on CLI-shaped text and the real app.js + index.html.
 'use strict';
 const fs = require('fs'); const path = require('path');
-const { JSDOM } = require('../../jt/node_modules/jsdom');
+const { JSDOM } = require('jsdom');
 const { Connections } = require('../src/connections.js');
 const src = path.join(__dirname, '../src');
 const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8').replace(/<script src="[^"]*"><\/script>/g, '');

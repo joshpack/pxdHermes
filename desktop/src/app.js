@@ -1620,7 +1620,7 @@ async function renderConnections() {
   for (const h of Array.isArray(hosted) ? hosted : []) {
     const active = h.accounts.filter((a) => a.status === 'active').length;
     const bad = h.accounts.some((a) => a.status === 'failed' || a.status === 'expired');
-    tiles.push({ title: prettyName(h.app), sub: active ? `${active} account${active > 1 ? 's' : ''}` : (bad ? 'sign-in needs repair' : 'hosted app'), kind: 'App', state: h.connected ? (bad ? 'warn' : 'on') : 'off', label: h.connected ? (bad ? 'Needs repair' : 'Connected') : 'Not connected', detail: hostedDetail(h) });
+    tiles.push({ title: prettyName(h.app), sub: active ? `${active} account${active > 1 ? 's' : ''}` : (bad ? 'sign-in needs repair' : 'hosted app'), kind: 'App', state: h.connected ? (bad ? 'warn' : 'on') : 'off', label: h.connected ? (bad ? 'Connected · account issue' : 'Connected') : 'Not connected', detail: hostedDetail(h) });
   }
   if (mcp.error) errors.push(`MCP: ${mcp.error}`);
   for (const s of mcp.servers || []) {

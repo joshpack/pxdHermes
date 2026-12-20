@@ -75,7 +75,7 @@ class Connections {
       const t = setTimeout(() => { p.kill(); bad(new Error('Timed out waiting for the sign-in to finish')); }, 6 * 60 * 1000);
       p.stdout.on('data', (d) => {
         out += d;
-        const m = !opened && out.match(/https?:\/\/\S+/);
+        const m = !opened && out.match(/^https:\/\/[^\s]+(?=\r?\n)/m);
         if (m) { opened = true; onUrl(m[0]); }
       });
       p.stderr.on('data', (d) => { err += d; });

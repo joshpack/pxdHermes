@@ -110,7 +110,7 @@ app.whenReady().then(() => {
   ipcMain.handle('conn:stop', () => conns.stop());
   ipcMain.handle('conn:state', () => ({ status: conns.state.status, error: conns.state.error }));
   ipcMain.handle('hosted:list', () => conns.hostedList(cfg));
-  ipcMain.handle('hosted:connect', (_e, app, alias) => conns.hostedConnect(cfg, app, alias, (url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); }));
+  ipcMain.handle('hosted:connect', (_e, app, alias) => conns.hostedConnect(cfg, app, alias, (url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url).catch(() => {}); }));
   ipcMain.handle('hosted:disconnect', (_e, app, alias) => conns.hostedDisconnect(cfg, app, alias));
   ipcMain.handle('conn:call', (_e, method, p, body) => conns.call(method, p, body));
   ipcMain.handle('api', async (_e, name, ...args) => {
