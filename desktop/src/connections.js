@@ -37,6 +37,63 @@ class Connections {
     });
   }
 
+  // ---- hosted app connectors (Gmail, Cloudflare, ...) through the `hermes connectors` CLI over SSH ----
+  // Names reach a remote shell, so they are checked hard before use.
+  static okApp(s) { return typeof s === 'string' && /^[a-z0-9_]{1,64}$/.test(s); }
+  static okAlias(s) { return s == null || s === '' || (typeof s === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(s)); }
+
+  async hostedList(cfg) {
+    if (!cfg.sshHost) throw new Error('Set the SSH host in Settings first.');
+    const [list, accts] = await Promise.all([this.run(cfg, `${HERMES_BIN} connectors list`), this.run(cfg, `${HERMES_BIN} connectors accounts`)]);
+    return Connections.parseHosted(list, accts);
+  }
+
+  static parseHosted(list, accts) {
+    const apps = new Map();
+    for (const line of String(list).split('\n')) {
+      const m = line.match(/^(\S+)\s+(connected|not connected)\s*$/);
+      if (m) apps.set(m[1], { app: m[1], connected: m[2] === 'connected', accounts: [] });
+    }
+    for (const line of String(accts).split('\n')) {
+      const m = line.match(/^(\S+)\s+(.+?)\s{2,}(\S+)\s*$/);
+      if (!m) continue;
+      const row = apps.get(m[1]) || { app: m[1], connected: false, accounts: [] };
+      const unnamed = / \(unnamed\)$/.test(m[2]);
+      row.accounts.push({ name: m[2].replace(/ \(unnamed\)$/, ''), unnamed, status: m[3] });
+      apps.set(m[1], row);
+    }
+    return [...apps.values()];
+  }
+
+  // Starts the browser sign-in; `onUrl` receives the link the CLI prints. Resolves with the CLI's final line.
+  hostedConnect(cfg, app, alias, onUrl) {
+    if (!Connections.okApp(app) || !Connections.okAlias(alias)) return Promise.reject(new Error('Invalid app or account name'));
+    const cmd = `${HERMES_BIN} connectors connect ${app}${alias ? ` --alias ${alias}` : ''}`;
+    return new Promise((ok, bad) => {
+      const p = spawn('ssh', [...this.sshArgs(cfg), cmd], { windowsHide: true });
+      let out = ''; let err = ''; let opened = false;
+      const t = setTimeout(() => { p.kill(); bad(new Error('Timed out waiting for the sign-in to finish')); }, 6 * 60 * 1000);
+      p.stdout.on('data', (d) => {
+        out += d;
+        const m = !opened && out.match(/https?:\/\/\S+/);
+        if (m) { opened = true; onUrl(m[0]); }
+      });
+      p.stderr.on('data', (d) => { err += d; });
+      p.on('error', (e) => { clearTimeout(t); bad(e); });
+      p.on('close', (code) => {
+        clearTimeout(t);
+        const last = out.trim().split('\n').filter((l) => !/^https?:/.test(l) && !/^Open this link/.test(l)).pop();
+        code === 0 ? ok(last || 'Done') : bad(new Error(err.trim() || last || `connect exited with ${code}`));
+      });
+      p.stdin.end();
+    });
+  }
+
+  hostedDisconnect(cfg, app, alias) {
+    if (!Connections.okApp(app) || !Connections.okAlias(alias)) return Promise.reject(new Error('Invalid app or account name'));
+    return this.run(cfg, `${HERMES_BIN} connectors disconnect ${app}${alias ? ` --alias ${alias}` : ''} --yes`);
+  }
+
   async start(cfg) {
     if (!cfg.sshHost) throw new Error('Set the SSH host in Settings first.');
     if (this.state.status === 'on') return this.state;

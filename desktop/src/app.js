@@ -1449,26 +1449,25 @@ function connBadge(status, error) {
 async function loadConnections() {
   const st = await H.connState();
   connBadge(st.status, st.error);
-  if (st.status === 'on') return renderConnections();
-  const body = $('connBody'); body.replaceChildren();
-  if (!cfg.sshHost) body.append(el('p', 'hint', 'Add the SSH host and user in Settings → Connection, then press Connect.'));
-  else body.append(el('p', 'hint', `Press Connect to reach Hermes on ${cfg.sshUser || 'hermes'}@${cfg.sshHost}.`));
-  if (st.error) body.append(el('div', 'error', st.error));
+  if (!cfg.sshHost) { $('connBody').replaceChildren(el('p', 'hint', 'Add the SSH host and user in Settings → Connection first.')); return; }
+  // Hosted apps only need SSH, so tiles show at once; MCP and messaging join when the backend is up.
+  renderConnections();
+  if (st.status === 'off' && !connBusy && !connNote) startBackend();
+}
+
+async function startBackend() {
+  if (connBusy) return; connBusy = true;
+  try { connBadge('starting'); await H.connStart(); connBadge('on'); }
+  catch (e) { connBadge('off', e.message); connNote = e.message; }
+  finally { connBusy = false; }
+  renderConnections();
 }
 
 $('connBtn').onclick = async () => {
-  if (connBusy) return; connBusy = true;
-  try {
-    const st = await H.connState();
-    if (st.status === 'on') { await H.connStop(); await loadConnections(); return; }
-    connBadge('starting');
-    $('connBody').replaceChildren(el('p', 'hint', 'Starting a private Hermes backend over SSH…'));
-    await H.connStart();
-    await loadConnections();
-  } catch (e) {
-    connBadge('off', e.message);
-    $('connBody').replaceChildren(el('div', 'error', e.message));
-  } finally { connBusy = false; }
+  if (connBusy) return;
+  const st = await H.connState();
+  if (st.status === 'on') { await H.connStop(); connBadge('off'); connNote = ''; return renderConnections(); }
+  connNote = ''; await startBackend();
 };
 
 function sectionHead(title, ...buttons) {
@@ -1485,28 +1484,80 @@ function btn(label, cls, fn) {
   return b;
 }
 
-async function renderConnections() {
-  const body = $('connBody');
-  body.replaceChildren(el('p', 'hint', 'Loading…'));
-  const [mcp, catalog, msg] = await Promise.all([
-    H.conn('GET', '/api/mcp/servers').catch((e) => ({ error: e.message })),
-    H.conn('GET', '/api/mcp/catalog').catch((e) => ({ error: e.message })),
-    H.conn('GET', '/api/messaging/platforms').catch((e) => ({ error: e.message })),
-  ]);
-  body.replaceChildren();
+// ---- tiles ----
+let connNote = '';
+let connFilter = 'all';
+let connQuery = '';
+const APP_TITLES = { gmail: 'Gmail', googlecalendar: 'Google Calendar', googledocs: 'Google Docs', googledrive: 'Google Drive', googlesheets: 'Google Sheets', googletasks: 'Google Tasks', googleslides: 'Google Slides', cloudflare_mcp: 'Cloudflare', discordbot: 'Discord bot', posthog_mcp: 'PostHog', stripe_mcp: 'Stripe' };
+function prettyName(id) {
+  if (APP_TITLES[id]) return APP_TITLES[id];
+  return id.replace(/_mcp$/, '').split('_').map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(' ');
+}
+const TILE_COLORS = ['#d97757', '#6a9fd8', '#7cc49a', '#b78ad8', '#e0b341', '#5fb8b8', '#d8758f', '#8e9bd8'];
+function tileColor(s) { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return TILE_COLORS[h % TILE_COLORS.length]; }
+const tileLetter = (t) => (t.match(/[A-Za-z0-9]/) || ['?'])[0].toUpperCase();
 
-  // MCP servers
-  const addBtn = el('button', 'ghost', '＋ Add server');
-  body.append(sectionHead('MCP servers', addBtn));
-  const addForm = mcpAddForm(); addForm.hidden = true;
-  addBtn.onclick = () => { addForm.hidden = !addForm.hidden; };
-  body.append(addForm);
-  if (mcp.error) body.append(el('div', 'error', mcp.error));
-  for (const s of mcp.servers || []) {
-    const card = el('div', 'job');
-    const title = el('strong', null, s.name);
-    title.append(el('span', `badge${s.enabled ? ' on' : ''}`, s.enabled ? 'on' : 'off'));
-    card.append(title, el('div', 'meta', `${s.transport} · ${s.url || [s.command, ...(s.args || [])].join(' ')}${s.source ? ` · from ${s.source}` : ''}`));
+// kind: 'App' | 'MCP' | 'Messaging'; state: 'on' | 'warn' | 'off'
+function makeTile(t) {
+  const d = el('button', `tile ${t.state}`);
+  d.type = 'button';
+  const ic = el('span', 'tile-ic', tileLetter(t.title));
+  ic.style.background = tileColor(t.title);
+  const top = el('div', 'tile-top'); top.append(ic, el('span', `dot ${t.state}`));
+  d.append(top, el('b', 'tile-name', t.title), el('span', 'tile-sub', t.sub || ''));
+  const f = el('div', 'tile-foot'); f.append(el('span', 'tile-kind', t.kind), el('span', `tile-state ${t.state}`, t.label));
+  d.append(f);
+  d.onclick = () => openTilePanel(t);
+  return d;
+}
+
+function closeTilePanel() { const p = document.getElementById('tilePanel'); if (p) p.remove(); }
+function openTilePanel(t) {
+  closeTilePanel();
+  const wrap = el('div', 'tile-panel'); wrap.id = 'tilePanel';
+  wrap.onclick = (e) => { if (e.target === wrap) closeTilePanel(); };
+  const box = el('div', 'tile-box');
+  const head = el('div', 'tile-box-head');
+  const ic = el('span', 'tile-ic', tileLetter(t.title)); ic.style.background = tileColor(t.title);
+  const tt = el('div', 'tile-box-title'); tt.append(el('b', null, t.title), el('span', 'tile-sub', `${t.kind} · ${t.label}`));
+  const x = el('button', 'ghost', '✕'); x.onclick = closeTilePanel;
+  head.append(ic, tt, x);
+  box.append(head);
+  t.detail(box);
+  wrap.append(box); document.body.append(wrap);
+}
+
+function hostedDetail(h) {
+  return (box) => {
+    box.append(el('p', 'hint', `Hosted app connection through Nous Portal. ${h.connected ? 'Hermes can use it now.' : 'Not connected yet.'}`));
+    const out = el('div', 'conn-out');
+    for (const a of h.accounts) {
+      const row = el('div', 'acct');
+      row.append(el('span', `dot ${a.status === 'active' ? 'on' : a.status === 'failed' || a.status === 'expired' ? 'warn' : 'off'}`), el('span', 'acct-name', a.name), el('span', 'acct-status', a.status));
+      row.append(btn('Remove', 'ghost danger', async () => {
+        if (!confirm(`Remove ${prettyName(h.app)} account ${a.name}? This signs Hermes out of it.`)) return;
+        await H.hostedDisconnect(h.app, a.name);
+        closeTilePanel(); renderConnections();
+      }));
+      box.append(row);
+    }
+    const label = h.connected ? 'Add another account' : 'Connect';
+    const acts = el('div', 'acts');
+    acts.append(btn(label, 'primary', async (b) => {
+      b.textContent = 'Waiting for sign-in in your browser…';
+      try {
+        const r = await H.hostedConnect(h.app, null);
+        out.replaceChildren(el('div', 'note ok-text', r));
+        setTimeout(() => { closeTilePanel(); renderConnections(); }, 1200);
+      } finally { b.textContent = label; }
+    }));
+    box.append(acts, out);
+  };
+}
+
+function mcpDetail(s) {
+  return (box) => {
+    box.append(el('div', 'meta', `${s.transport} · ${s.url || [s.command, ...(s.args || [])].join(' ')}${s.source ? ` · from ${s.source}` : ''}`));
     const out = el('div', 'conn-out');
     const acts = el('div', 'acts');
     acts.append(btn('Test', 'ghost', async (b) => {
@@ -1518,51 +1569,111 @@ async function renderConnections() {
     }));
     acts.append(btn(s.enabled ? 'Turn off' : 'Turn on', 'ghost', async () => {
       await H.conn('PUT', `/api/mcp/servers/${encodeURIComponent(s.name)}/enabled`, { enabled: !s.enabled });
-      renderConnections();
+      closeTilePanel(); renderConnections();
     }));
     acts.append(btn('Remove', 'ghost danger', async () => {
       if (!confirm(`Remove the MCP server "${s.name}" from Hermes?`)) return;
       await H.conn('DELETE', `/api/mcp/servers/${encodeURIComponent(s.name)}`);
-      renderConnections();
+      closeTilePanel(); renderConnections();
     }));
-    card.append(acts, out);
-    body.append(card);
-  }
-  if (!mcp.error && !(mcp.servers || []).length) body.append(el('p', 'hint', 'No MCP servers yet.'));
+    box.append(acts, out);
+  };
+}
 
-  // Catalog
-  const entries = catalog.entries || [];
-  if (entries.length) {
-    body.append(sectionHead('Install from the catalog'));
-    const grid = el('div', 'ref-grid');
-    const installed = new Set((mcp.servers || []).map((s) => s.name));
-    for (const c of entries) {
-      const d = el('div', 'ref-item');
-      d.append(el('b', null, c.title || c.name), el('span', null, c.description || ''));
-      if (installed.has(c.name)) d.append(el('div', 'note', 'Installed'));
-      else d.append(btn('Install', 'ghost', async () => {
-        const need = (c.required_env || c.env || []).map((k) => (typeof k === 'string' ? k : k.key || k.name)).filter(Boolean);
-        if (need.length) { alert(`This server needs: ${need.join(', ')}. Add it with "Add server" and fill those in.`); return; }
-        await H.conn('POST', '/api/mcp/catalog/install', { name: c.name, enable: true });
-        renderConnections();
-      }));
-      grid.append(d);
+function catalogDetail(c) {
+  return (box) => {
+    box.append(el('p', 'hint', c.description || ''));
+    const need = (c.required_env || c.env || []).map((k) => (typeof k === 'string' ? k : k.key || k.name)).filter(Boolean);
+    if (need.length) box.append(el('p', 'hint', `Needs: ${need.join(', ')}. Use “Add MCP server” and fill those in.`));
+    else box.append(btn('Install', 'primary', async () => {
+      await H.conn('POST', '/api/mcp/catalog/install', { name: c.name, enable: true });
+      closeTilePanel(); renderConnections();
+    }));
+  };
+}
+
+function messagingDetail(p) {
+  return (box) => {
+    const c = platformCard(p);
+    const det = c.querySelector('details'); if (det) det.open = true;
+    box.append(c);
+  };
+}
+
+async function renderConnections() {
+  const body = $('connBody');
+  const gen = (renderConnections.gen = (renderConnections.gen || 0) + 1);
+  if (!body.querySelector('.tiles')) body.replaceChildren(el('p', 'hint', 'Loading…'));
+  const st = await H.connState();
+  const backend = st.status === 'on';
+  const [hosted, mcp, catalog, msg] = await Promise.all([
+    H.hostedList().catch((e) => ({ error: e.message })),
+    backend ? H.conn('GET', '/api/mcp/servers').catch((e) => ({ error: e.message })) : { pending: true },
+    backend ? H.conn('GET', '/api/mcp/catalog').catch((e) => ({ error: e.message })) : { pending: true },
+    backend ? H.conn('GET', '/api/messaging/platforms').catch((e) => ({ error: e.message })) : { pending: true },
+  ]);
+  if (gen !== renderConnections.gen) return; // a newer render replaced this one
+
+  const tiles = []; const errors = [];
+  if (connNote) errors.push(connNote);
+  if (hosted.error) errors.push(`Apps: ${hosted.error}`);
+  for (const h of Array.isArray(hosted) ? hosted : []) {
+    const active = h.accounts.filter((a) => a.status === 'active').length;
+    const bad = h.accounts.some((a) => a.status === 'failed' || a.status === 'expired');
+    tiles.push({ title: prettyName(h.app), sub: active ? `${active} account${active > 1 ? 's' : ''}` : (bad ? 'sign-in needs repair' : 'hosted app'), kind: 'App', state: h.connected ? (bad ? 'warn' : 'on') : 'off', label: h.connected ? (bad ? 'Needs repair' : 'Connected') : 'Not connected', detail: hostedDetail(h) });
+  }
+  if (mcp.error) errors.push(`MCP: ${mcp.error}`);
+  for (const s of mcp.servers || []) {
+    tiles.push({ title: s.name, sub: s.transport, kind: 'MCP', state: s.enabled ? 'on' : 'off', label: s.enabled ? 'On' : 'Off', detail: mcpDetail(s) });
+  }
+  const installed = new Set((mcp.servers || []).map((s) => s.name));
+  for (const c of catalog.entries || []) {
+    if (installed.has(c.name)) continue;
+    tiles.push({ title: c.title || c.name, sub: (c.description || '').slice(0, 60), kind: 'MCP', state: 'off', label: 'Available', detail: catalogDetail(c) });
+  }
+  if (msg.error) errors.push(`Messaging: ${msg.error}`);
+  for (const p of (msg.platforms || []).filter((x) => x.id !== 'api_server')) {
+    const live = p.state === 'connected';
+    tiles.push({ title: p.name, sub: p.description ? p.description.slice(0, 60) : 'messaging', kind: 'Messaging', state: live ? 'on' : (p.configured ? 'warn' : 'off'), label: live ? 'Connected' : (p.configured ? (p.state || 'Set up') : 'Not set up'), detail: messagingDetail(p) });
+  }
+  const order = { on: 0, warn: 1, off: 2 };
+  tiles.sort((a, b) => (order[a.state] - order[b.state]) || a.title.localeCompare(b.title));
+
+  body.replaceChildren();
+  const bar = el('div', 'tile-bar');
+  const search = el('input', 'search'); search.placeholder = 'Search connections…'; search.value = connQuery;
+  const chips = el('div', 'chips');
+  const grid = el('div', 'tiles');
+  const match = (t, f) => f === 'all' || (f === 'connected' ? t.state !== 'off' : t.state === 'off');
+  const paint = () => {
+    grid.replaceChildren();
+    const q = connQuery.trim().toLowerCase();
+    const shown = tiles.filter((t) => match(t, connFilter) && (!q || `${t.title} ${t.kind} ${t.sub}`.toLowerCase().includes(q)));
+    for (const t of shown) grid.append(makeTile(t));
+    if (!shown.length) grid.append(el('p', 'hint', 'Nothing matches.'));
+    chips.replaceChildren();
+    for (const [f, label] of [['all', 'All'], ['connected', 'Connected'], ['available', 'Available']]) {
+      const c = el('button', `chip${connFilter === f ? ' active' : ''}`, `${label} ${tiles.filter((t) => match(t, f)).length}`);
+      c.onclick = () => { connFilter = f; paint(); };
+      chips.append(c);
     }
-    body.append(grid);
-  }
-
-  // Messaging platforms
-  const restart = btn('Restart gateway', 'ghost', async () => {
+  };
+  search.oninput = () => { connQuery = search.value; paint(); };
+  const add = el('button', 'ghost', '＋ Add MCP server');
+  add.onclick = () => openTilePanel({ title: 'Add MCP server', kind: 'MCP', label: 'New', detail: (box) => box.append(mcpAddForm()) });
+  const gw = el('button', 'ghost', 'Restart gateway');
+  gw.onclick = async () => {
+    if (!backend) { alert('Connect the backend first.'); return; }
     if (!confirm('Restart the Hermes gateway now? Chats in progress are interrupted, and messaging reconnects in a few seconds.')) return;
-    await H.conn('POST', '/api/gateway/restart', {});
-    alert('Restart requested.');
-  });
-  body.append(sectionHead('Messaging', restart));
-  body.append(el('p', 'hint', 'Changes to messaging take effect after a gateway restart.'));
-  if (msg.error) body.append(el('div', 'error', msg.error));
-  const plats = (msg.platforms || []).filter((p) => p.id !== 'api_server');
-  plats.sort((a, b) => (b.configured - a.configured) || a.name.localeCompare(b.name));
-  for (const p of plats) body.append(platformCard(p));
+    try { await H.conn('POST', '/api/gateway/restart', {}); alert('Restart requested.'); } catch (e) { alert(e.message); }
+  };
+  const refresh = el('button', 'ghost', '↻'); refresh.title = 'Refresh'; refresh.onclick = () => renderConnections();
+  bar.append(search, chips, add, gw, refresh);
+  body.append(bar);
+  for (const m of errors) body.append(el('div', 'error', m));
+  if (!backend) body.append(el('p', 'hint', st.status === 'starting' ? 'Starting the private backend for MCP and messaging…' : 'MCP servers and messaging need the SSH backend. Press Connect.'));
+  body.append(grid);
+  paint();
 }
 
 function mcpAddForm() {
