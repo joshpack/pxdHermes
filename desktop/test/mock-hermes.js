@@ -129,7 +129,7 @@ function start(port = 0, key = 'testkey') {
       const out = `Done (${choice}).\n\n### Fallback Chain (ordered)\n\n| Order | Provider | Model |\n|---|---|---|\n| 1 | \`openrouter\` (free) | \`nemotron\` |\n| 2 | \`custom\` | **glm-5.3** |\n\n- item one\n- item two\n\n\`\`\`python\ndef hi():\n    return 1\n\`\`\`\n\n[link](https://example.com) <img src=x onerror=alert(1)><script>alert(2)</script>`;
       await todo('p4', ['completed', 'completed', 'completed'], true);
       msgs.get(r.session_id)?.push({ role: 'assistant', content: out });
-      ev('run.completed', { output: out, runtime: { provider: 'openai-codex', model: 'gpt-6.3-astra-served', route_source: 'raw_request' } });
+      ev('run.completed', { output: out, ...(choice === 'once' ? { usage: { input_tokens: 1200, output_tokens: 34, total_tokens: 1234 } } : {}), runtime: { provider: 'openai-codex', model: 'gpt-6.3-astra-served', route_source: 'raw_request' } });
       res.end(': stream closed\n\n');
       return undefined;
     }

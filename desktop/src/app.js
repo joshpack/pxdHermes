@@ -366,6 +366,19 @@ function copyText(text, btn) {
   });
 }
 
+function replyModelPill(model, usage) {
+  const total = usage?.total_tokens;
+  const count = Number.isSafeInteger(total) && total > 0 ? `${total.toLocaleString()} tokens` : '';
+  const confirmed = typeof model === 'string' && !!model.trim();
+  if (!confirmed && !count) return null;
+  const name = confirmed ? modelName(model) : 'Model unconfirmed';
+  const pill = el('span', 'model-pill', count ? `${name} · ${count}` : name);
+  pill.title = confirmed ? model : 'The gateway did not report the serving model';
+  const label = confirmed ? `Model: ${name}` : name;
+  pill.setAttribute('aria-label', count ? `${label}; run usage: ${count}` : label);
+  return pill;
+}
+
 function addMsg(role, text, when, model) {
   const turn = el('div', `turn ${role}`);
   const d = el('div', `msg ${role}`);
@@ -373,9 +386,8 @@ function addMsg(role, text, when, model) {
   const bar = el('div', 'msg-bar');
   const t = when ? new Date(typeof when === 'number' ? when * 1000 : when) : new Date();
   bar.append(el('span', 'msg-time', t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })));
-  if (role === 'assistant' && typeof model === 'string' && model.trim()) {
-    const pill = el('span', 'model-pill', modelName(model)); pill.title = model; pill.setAttribute('aria-label', `Model: ${modelName(model)}`); bar.append(pill);
-  }
+  const pill = role === 'assistant' ? replyModelPill(model) : null;
+  if (pill) bar.append(pill);
   const copy = el('button', 'mini', 'Copy'); copy.title = 'Copy this message';
   copy.onclick = () => copyText(d._raw, copy); bar.append(copy);
   if (role === 'user') {
@@ -1219,15 +1231,17 @@ H.onRunEvent((runId, ev) => {
       }
       break;
     case 'approval.request': showApproval(runId, ev); break;
-    case 'run.completed':
-      if (!r.bubble && ev.output) addMsg('assistant', ev.output, null, ev.runtime?.model || r.model);
+    case 'run.completed': {
+      if (!r.bubble && ev.output) r.bubble = addMsg('assistant', ev.output, null, ev.runtime?.model || r.model);
       else if (r.bubble && ev.output && ev.output !== r.text) renderMarkdown(r.bubble, ev.output);
-      if (r.bubble && typeof ev.runtime?.model === 'string' && ev.runtime.model.trim()) {
+      const pill = replyModelPill(ev.runtime?.model, ev.usage);
+      if (r.bubble && pill) {
         const turn = r.bubble.closest('.turn'); const bar = turn?.querySelector('.msg-bar');
         bar?.querySelector('.model-pill')?.remove();
-        if (bar) { const pill = el('span', 'model-pill', modelName(ev.runtime.model)); pill.title = ev.runtime.model; pill.setAttribute('aria-label', `Model: ${modelName(ev.runtime.model)}`); bar.insertBefore(pill, bar.querySelector('.mini')); }
+        if (bar) bar.insertBefore(pill, bar.querySelector('.mini'));
       }
       finishRun(); break;
+    }
     case 'run.failed': case 'run.interrupted':
       if (/MODEL_NOT_IN_PLAN/.test(ev.error || '')) lockModel(cfg.model?.provider || modelOptions?.provider, r.model);
       $('messages').append(el('div', 'error', ev.error || 'The run failed.')); finishRun(); break;

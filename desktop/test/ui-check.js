@@ -173,6 +173,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check("thinking sits under the prompt", true);
     check("reply has model pill", await js("!!document.querySelector('.turn.assistant .model-pill')"));
     check('reply pill names the served model, not the picked one', await js("[...document.querySelectorAll('.turn.assistant .msg-bar .model-pill')].pop().title") === 'gpt-6.3-astra-served');
+    check('reply pill shows the reported run token total', await js("[...document.querySelectorAll('.turn.assistant .msg-bar .model-pill')].pop().textContent.endsWith(' · ' + (1234).toLocaleString() + ' tokens')"));
+    check('model pill omits unverified token totals', await js("[undefined, {}, {total_tokens: 0}, {total_tokens: '1234'}, {total_tokens: -5}, {input_tokens: 1200, output_tokens: 34}].every(usage => !replyModelPill('gpt-6.3-astra-served', usage).textContent.includes('tokens')) && replyModelPill(undefined, {total_tokens: 1234}).textContent.startsWith('Model unconfirmed · ')"));
     check("usage bars shown", await js("[...document.querySelectorAll('#usage .usage-item')].map(i=>i.textContent).join('|')") === "5h6%|Week85%");
     check('usage ring always shown, filled to the busiest window', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('red') && r.querySelector('.ring-fill').getAttribute('stroke-dasharray') === '85 100' && r.title.includes('Weekly: 85% used'); })()"));
     await js("document.getElementById('usageRing').click()");
@@ -189,6 +191,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await shot('desktop-chat.png');
     await js("openSession(current, 'clean tmp')");
     await waitFor("!!document.querySelector('#messages .turn.assistant')", 'chat reloaded');
+    check('history without reply usage does not infer a token count', await js("![...document.querySelectorAll('.turn.assistant .model-pill')].some(p => p.textContent.includes('tokens'))"));
     check('reopened chat shows its finished plan once', await js("document.querySelectorAll('#messages .plan').length === 1 && document.querySelector('#messages .plan .plan-n').textContent === '3 of 3 done'"));
 
     // Second run: a model without the capabilities, and leaving the chat while the run waits on approval.
