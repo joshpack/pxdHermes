@@ -70,9 +70,16 @@ function createWindow() {
   const bounds = restoreWindow(placementFile, workAreas, canPosition);
   win = new BrowserWindow({
     ...bounds, minWidth: Math.min(MIN_SIZE.width, bounds.width), minHeight: Math.min(MIN_SIZE.height, bounds.height),
-    title: 'pxd Hermes', icon: path.join(__dirname, 'icon.png'), backgroundColor: '#1f1e1d', autoHideMenuBar: true,
+    title: 'pxd Hermes', icon: path.join(__dirname, 'icon.png'), backgroundColor: '#1f1e1d', frame: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
+  const window = win;
+  const syncChrome = () => {
+    if (!window.isDestroyed()) window.webContents.send('window:maximized', window.isMaximized());
+  };
+  window.on('maximize', syncChrome);
+  window.on('unmaximize', syncChrome);
+  window.webContents.on('did-finish-load', syncChrome);
   saveWindowPlacement = trackWindow(win, placementFile, { canPosition });
   installContextMenu(win, Menu);
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -85,6 +92,19 @@ function createWindow() {
 
 app.whenReady().then(() => {
   cfg = loadCfg();
+  Menu.setApplicationMenu(null);
+  ipcMain.handle('window:action', (e, action) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return false;
+    switch (action) {
+      case 'minimize': win.minimize(); return true;
+      case 'toggle-maximize':
+        if (win.isMaximized()) win.unmaximize();
+        else win.maximize();
+        return true;
+      case 'close': win.close(); return true;
+      default: return false;
+    }
+  });
   // One-time import of connection settings from a JSON file (deleted after reading).
   if (process.env.PXD_HERMES_IMPORT) {
     try {

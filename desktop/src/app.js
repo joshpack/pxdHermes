@@ -59,15 +59,30 @@ document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () 
 
 // ---------- app toolbar ----------
 const SIDEBAR_KEY = 'pxd.sidebarCollapsed';
+function labelButton(button, label) {
+  button.title = label;
+  button.setAttribute('aria-label', label);
+}
 function setSidebar(collapsed) {
   $('sidebar').hidden = collapsed;
   $('toggleSidebar').setAttribute('aria-expanded', String(!collapsed));
-  $('toggleSidebar').textContent = collapsed ? 'Show sidebar' : 'Hide sidebar';
+  labelButton($('toggleSidebar'), collapsed ? 'Show sidebar' : 'Hide sidebar');
   try { localStorage.setItem(SIDEBAR_KEY, String(collapsed)); } catch { /* storage is optional */ }
 }
 try { setSidebar(localStorage.getItem(SIDEBAR_KEY) === 'true'); } catch { /* default visible */ }
 $('toggleSidebar').onclick = () => setSidebar(!$('sidebar').hidden);
 $('toolbarNewChat').onclick = newChat;
+
+function setWindowMaximized(maximized) {
+  const button = $('windowMaximize');
+  button.classList.toggle('maximized', maximized);
+  labelButton(button, maximized ? 'Restore window' : 'Maximize window');
+}
+H.onWindowMaximized?.(setWindowMaximized);
+const winActions = { windowMinimize: 'minimize', windowMaximize: 'toggle-maximize', windowClose: 'close' };
+for (const [id, action] of Object.entries(winActions)) {
+  $(id).onclick = () => { void H.windowAction?.(action).catch(() => {}); };
+}
 
 const activityButtons = { browser: $('browserActivity'), terminal: $('terminalActivity') };
 let activityMode = null;
@@ -82,7 +97,8 @@ function renderToolActivity() {
     const live = rows.filter((row) => row.dataset.toolState === 'Running').length;
     const badge = button.querySelector('.tool-live');
     badge.hidden = !live;
-    badge.textContent = live ? `${live} running` : '';
+    const label = kind === 'browser' ? 'Browser activity' : 'Terminal activity';
+    labelButton(button, live ? `${label} · ${live} running` : label);
     if (activityMode !== kind) continue;
     $('toolActivityEmpty').hidden = rows.length > 0;
     const items = rows.slice(-50).reverse().map((row) => {

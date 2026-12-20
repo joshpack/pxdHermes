@@ -55,6 +55,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.text); });
 
     await waitFor("document.querySelector('#conn .txt').textContent === 'Connected'", 'connection');
+    check('chrome has the shipped app icon and seven accessible icon-only buttons', await js(`(() => {
+      const bar = document.querySelector('#appToolbar');
+      const image = bar.querySelector('img');
+      const buttons = [...bar.querySelectorAll('button')];
+      return getComputedStyle(bar).getPropertyValue('-webkit-app-region') === 'drag' && image?.naturalWidth > 0 &&
+        image.getAttribute('src') === 'icon.png' && buttons.length === 7 && buttons.every((b) =>
+          b.querySelector('svg') && !b.textContent.trim() && b.title && b.getAttribute('aria-label') &&
+          getComputedStyle(b).getPropertyValue('-webkit-app-region') === 'no-drag');
+    })()`));
+    check('native window controls are exposed through the preload', await js(`(() =>
+      typeof window.hermes.windowAction === 'function' && typeof window.hermes.onWindowMaximized === 'function'
+    )()`));
+    check('window IPC does not accept unknown commands', await js("window.hermes.windowAction('unknown')") === false);
     check('app toolbar collapses the sidebar and widens the chat', await js(`(() => {
       const toggle = document.querySelector('#toggleSidebar');
       if (!toggle) return false;
@@ -379,6 +392,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('Claude on CommandCode offers Reasoning only', await js("!document.getElementById('reasoningMode').closest('[hidden]') && !!document.getElementById('speedMode').closest('[hidden]')") || await js("document.getElementById('speedMode').disabled || document.getElementById('speedMode').closest('label,div').hidden"));
     check('no page errors', errors.length === 0);
     if (errors.length) results.push(...errors);
+    const exitedByClose = new Promise((resolve) => app.once('exit', (code) => resolve(code === 0)));
+    await js("setTimeout(() => document.querySelector('#windowClose').click(), 100); true");
+    check('custom close button closes the actual Electron window', await Promise.race([exitedByClose, sleep(2500).then(() => false)]));
   } catch (e) {
     results.push(`FAIL ${e.message}`);
     try { await shot('desktop-failure.png'); } catch { /* ignore */ }

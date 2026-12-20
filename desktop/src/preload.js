@@ -2,6 +2,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('hermes', {
+  windowAction: (action) => ipcRenderer.invoke('window:action', action),
+  onWindowMaximized: (fn) => ipcRenderer.on('window:maximized', (_e, maximized) => fn(maximized)),
   getCfg: () => ipcRenderer.invoke('cfg:get'),
   setCfg: (c) => ipcRenderer.invoke('cfg:set', c),
   call: (name, ...args) => ipcRenderer.invoke('api', name, ...args),
