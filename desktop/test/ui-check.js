@@ -17,7 +17,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const cfgPath = path.join(os.tmpdir(), `pxdh-test-${process.pid}.json`);
   fs.writeFileSync(cfgPath, JSON.stringify({ baseUrl: `http://127.0.0.1:${mock.port}`, apiKey: 'testkey', sshHost: process.env.HERMES_SSH_HOST || '', sshUser: process.env.HERMES_SSH_USER || 'hermes' }));
   const electron = require('electron');
-  const app = spawn(electron, ['.', '--remote-debugging-port=9339'], {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pxdh-ui-profile-'));
+  const app = spawn(electron, ['.', '--remote-debugging-port=9339', `--user-data-dir=${profile}`], {
     cwd: path.join(__dirname, '..'), env: { ...process.env, PXD_HERMES_TEST_CFG: cfgPath, PXD_HERMES_UPDATE_API: `http://127.0.0.1:${mock.port}` }, stdio: 'ignore',
   });
   let ws; let id = 0; const pending = new Map();
@@ -60,6 +61,40 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     })()`));
     await waitFor("document.querySelector('#connVersion')?.textContent === " + JSON.stringify(`v${PKG_VERSION}`), 'version beside connection status');
     check('version is visible in the connection row', await js("document.querySelector('#conn > #connVersion').getBoundingClientRect().width > 0"));
+    await js("document.querySelector('[data-tab=settings]').click()");
+    check('appearance offers six named presets', await js("[...document.querySelectorAll('#accentPresets button')].map(b=>b.textContent.trim()).join()") === 'Terracotta,Blue,Teal,Green,Purple,Rose');
+    await js("document.querySelector('#accentPresets button:nth-child(2)')?.click()");
+    check('preset updates the live accent and selection', await js("document.querySelector('#accentPresets button:nth-child(2)')?.getAttribute('aria-pressed') === 'true' && getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() === '#65a5fa'"));
+    await shot('desktop-appearance.png');
+    await js("(() => { const p = document.querySelector('#accentPicker'); if (p) { p.value = '#864add'; p.dispatchEvent(new Event('change')); } })()");
+    check('custom picker sets an exact color', await js("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() === '#864add' && !document.querySelector('#accentPresets button[aria-pressed=true]')"));
+    const customAccentApplied = `(() => {
+      const background = (selector) => getComputedStyle(document.querySelector(selector)).backgroundColor;
+      const tinted = (selector) => background(selector).startsWith('rgba(134, 74, 221,');
+      return tinted('.new-chat') && tinted('.tab.active') && background('.send') === 'rgb(134, 74, 221)';
+    })()`;
+    await waitFor(customAccentApplied, 'accent transitions finish');
+    check('custom color reaches new chat, composer and active tabs', await js(customAccentApplied));
+    await js("(() => { const p = document.querySelector('#accentPicker'); p.value = '#ffffff'; p.dispatchEvent(new Event('change')); })()");
+    check('a light accent uses dark text on the send button', await js("getComputedStyle(document.querySelector('.send')).color === 'rgb(0, 0, 0)'"));
+    await cdp('DOM.enable');
+    await cdp('CSS.enable');
+    const { root } = await cdp('DOM.getDocument');
+    const { nodeId: sendNode } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: '.send' });
+    await cdp('CSS.forcePseudoState', { nodeId: sendNode, forcedPseudoClasses: ['hover'] });
+    await sleep(220);
+    check('send keeps its accent on hover', await js("getComputedStyle(document.querySelector('.send')).backgroundColor === 'rgb(255, 255, 255)'"));
+    await cdp('CSS.forcePseudoState', { nodeId: sendNode, forcedPseudoClasses: [] });
+    await js("(() => { const p = document.querySelector('#accentPicker'); p.value = '#000000'; p.dispatchEvent(new Event('change')); })()");
+    check('a dark accent uses light text on the send button', await js("getComputedStyle(document.querySelector('.send')).color === 'rgb(255, 255, 255)'"));
+    await cdp('CSS.forcePseudoState', { nodeId: sendNode, forcedPseudoClasses: ['hover'] });
+    await waitFor("getComputedStyle(document.querySelector('.send')).backgroundColor === 'rgb(0, 0, 0)'", 'dark accent on hover');
+    check('dark send hover has a visible inset ring', await js("getComputedStyle(document.querySelector('.send')).boxShadow.startsWith('rgb(255, 255, 255)')"));
+    await cdp('CSS.forcePseudoState', { nodeId: sendNode, forcedPseudoClasses: [] });
+    await js("(() => { const p = document.querySelector('#accentPicker'); p.value = '#864add'; p.dispatchEvent(new Event('change')); location.reload(); })()");
+    await waitFor("document.querySelector('#conn .txt').textContent === 'Connected'", 'connected after accent reload');
+    check('custom accent survives reload', await js("document.querySelector('#accentPicker').value === '#864add' && getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() === '#864add'"));
+    await js("document.querySelector('[data-tab=chat]').click()");
     await waitFor("document.querySelectorAll('#sessionList li').length > 0", 'sessions');
     await js("document.querySelector('#sessionList li').click()");
     await waitFor("document.querySelectorAll('#messages .msg').length === 2", 'history');
@@ -282,7 +317,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     try { await shot('desktop-failure.png'); } catch { /* ignore */ }
   } finally {
     console.log(results.join('\n'));
-    app.kill(); mock.server.close(); fs.rmSync(cfgPath, { force: true });
+    if (app.exitCode === null && app.signalCode === null) {
+      const exited = new Promise((resolve) => app.once('exit', resolve));
+      app.kill();
+      await Promise.race([exited, sleep(2000)]);
+    }
+    mock.server.close(); fs.rmSync(cfgPath, { force: true });
+    fs.rmSync(profile, { recursive: true, force: true });
     process.exit(results.some((r) => r.startsWith('FAIL')) ? 1 : 0);
   }
 })();

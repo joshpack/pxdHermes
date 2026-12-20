@@ -99,6 +99,51 @@ const scroll = () => { const s = $('scroller'); s.scrollTop = s.scrollHeight; };
 const setWelcome = () => { $('welcome').hidden = $('messages').children.length > 0; };
 
 // ---------- appearance ----------
+const ACCENTS = [
+  ['Terracotta', '#d97757'], ['Blue', '#65a5fa'], ['Teal', '#35bfb4'],
+  ['Green', '#75bc56'], ['Purple', '#a587f5'], ['Rose', '#ea78a8'],
+];
+const ACCENT_KEY = 'pxdh.accentColor';
+const validAccent = (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
+
+function applyAccent(value) {
+  const color = validAccent(value) ? value.toLowerCase() : ACCENTS[0][1];
+  // Choose whichever foreground has greater contrast against the exact chosen color.
+  const channels = color.slice(1).match(/../g).map((hex) => parseInt(hex, 16));
+  const [r, g, b] = channels.map((channel) => {
+    const c = channel / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const root = document.documentElement.style;
+  root.setProperty('--accent', color);
+  root.setProperty('--accent-rgb', channels.join(', '));
+  root.setProperty('--on-accent', luminance > (Math.sqrt(21) - 1) / 20 ? '#000' : '#fff');
+  for (const preset of $('accentPresets').children) {
+    preset.setAttribute('aria-pressed', String(preset.dataset.color === color));
+  }
+  $('accentPicker').value = color;
+  $('accentHex').textContent = color.toUpperCase();
+}
+
+function chooseAccent(color) {
+  applyAccent(color);
+  try { localStorage.setItem(ACCENT_KEY, color); } catch { /* preview remains available without storage */ }
+}
+
+for (const [name, color] of ACCENTS) {
+  const button = el('button', 'accent-preset', name);
+  button.type = 'button';
+  button.dataset.color = color;
+  button.style.setProperty('--swatch', color);
+  button.addEventListener('click', () => chooseAccent(color));
+  $('accentPresets').append(button);
+}
+$('accentPicker').addEventListener('change', (e) => chooseAccent(e.currentTarget.value));
+let savedAccent;
+try { savedAccent = localStorage.getItem(ACCENT_KEY); } catch { /* use the default */ }
+applyAccent(savedAccent);
+
 async function applyBackground() {
   const layer = $('bgLayer');
   const b = BACKGROUNDS.find((x) => x.id === cfg.bg);
