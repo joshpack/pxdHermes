@@ -63,6 +63,25 @@ function start(port = 0, key = 'testkey') {
       const ev = (name, f = {}) => res.write(`data: ${JSON.stringify({ event: name, run_id: runId, timestamp: Date.now() / 1000, ...f })}\n\n`);
       const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
       ev('run.started');
+      if (/fail/.test(r.input)) {
+        // The reply ends first and the subagent keeps going in the background, then its run fails: Hermes still
+        // ends it with end_reason agent_close, and closes the transcript with a failed_turn notice.
+        ev('tool.started', { tool: 'delegate_task', preview: 'Summarize the logs', tool_call_id: 'f1' });
+        const subId = `subf_${runId}`; const t0 = Date.now() / 1000;
+        sessions.set(subId, { id: subId, source: 'subagent', model: 'claude-haiku-5-5', parent_session_id: r.session_id, started_at: t0, last_active: t0, ended_at: null,
+          title: 'Subagent', preview: 'CONTEXT:\nTest.\n\nTASK:\nSummarize the logs', tool_call_count: 0, message_count: 1 });
+        msgs.set(subId, [{ role: 'user', content: 'CONTEXT:\nTest.\n\nTASK:\nSummarize the logs' }]);
+        ev('tool.completed', { tool: 'delegate_task', duration: 0.1, error: false, preview: '', tool_call_id: 'f1' });
+        msgs.get(r.session_id)?.push({ role: 'user', content: r.input }, { role: 'assistant', content: 'One subagent is running.' });
+        ev('message.delta', { delta: 'One subagent is running.' });
+        ev('run.completed', { output: 'One subagent is running.', runtime: { provider: 'commandcode-anthropic', model: 'claude-sonnet-5-5' } });
+        res.end(': stream closed\n\n');
+        setTimeout(() => {
+          msgs.get(subId).push({ role: 'assistant', content: 'Your request was not processed. Send it again if you still want me to carry it out.', display_kind: 'failed_turn' });
+          Object.assign(sessions.get(subId), { ended_at: Date.now() / 1000, end_reason: 'agent_close' });
+        }, Number(process.env.MOCK_SUBAGENT_MS || 1500));
+        return undefined;
+      }
       // todo_list as Hermes stores it: the run stream carries no result, the full list is in the chat's messages.
       const plan = (st) => [['1', 'Read the PR workflow'], ['2', 'Check the test logs'], ['3', 'Clean up /tmp/x']].map(([id, content], i) => ({ id, content, status: st[i] }));
       const todo = async (callId, st, merge) => {

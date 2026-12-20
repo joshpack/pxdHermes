@@ -220,6 +220,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await waitFor("document.querySelectorAll('#modelList .opt').length > 0", 'model menu again after reload');
     await js("[...document.querySelectorAll('#modelList .opt')].find(o=>o.textContent==='GPT-6.2 Sol').click(); document.body.click()");
     check('remembered choices stay with their own model', await js("document.getElementById('modeSummary').textContent") === '');
+    // A background subagent that fails after the reply has ended.
+    await js("document.getElementById('newChat').click()");
+    await sleep(300);
+    await js("document.getElementById('input').value = 'subagent will fail'; document.getElementById('composer').requestSubmit()");
+    await waitFor("!!document.querySelector('#messages .subagent') && document.getElementById('sendBtn').hidden === false", 'background subagent card');
+    check('background subagent keeps running after the reply ends', await js("!!document.querySelector('#messages .subagent .spin')"));
+    await waitFor("!!document.querySelector('#messages .subagent .act-err')", 'subagent marked failed');
+    check('failed subagent card says it failed', await js("(() => { const c=document.querySelector('#messages .subagent'); return c.querySelector('.act-err').textContent === '✕' && c.querySelector('.sub-foot').textContent.startsWith('Failed: it stopped before finishing'); })()"));
+    check('its activity group closes with the problem shown', await js("(() => { const g=[...document.querySelectorAll('#messages .activity')].pop()._parts; return g.done && g.icon.className === 'act-err' && g.title.textContent.includes('1 had problems') && g.last.textContent.startsWith('· Subagent failed'); })()"));
+    await waitFor("!!document.querySelector('#subagentList .sa-item.failed')", 'failed subagent in sidebar');
+    check('sidebar shows the failed subagent in red', await js("(() => { const i=document.querySelector('#subagentList .sa-item.failed'); return i.querySelector('.sa-goal').textContent === 'Summarize the logs' && i.querySelector('.sa-doing').textContent === 'Failed: it stopped before finishing' && i.querySelector('.sa-meta').textContent.startsWith('Claude Haiku 5.5 · ended'); })()"));
+    await shot('desktop-subagent-failed.png');
     await js("chooseModel({ provider: 'commandcode-anthropic', model: 'claude-sonnet-5-5' })");
     check('Claude ids read as versions', await js("document.getElementById('modelLabel').textContent") === 'Claude Sonnet 5.5');
     check('usage ring stays, dashed and explained, for a provider without usage', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('none') && r.title === 'CommandCode · Claude does not report plan usage to Hermes' && document.getElementById('usageWarn').hidden; })()"));

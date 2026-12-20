@@ -461,6 +461,22 @@ function subagentDoing(msgs) {
 }
 function ago(sec) { sec = Math.max(0, Math.round(sec)); return sec < 60 ? `${sec}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${sec % 60}s` : `${Math.floor(sec / 3600)}h ${Math.floor(sec % 3600 / 60)}m`; }
 let subPolling = false;
+// A subagent whose run failed still ends with end_reason "agent_close"; Hermes marks it by closing the
+// transcript with a notice row whose display_kind is "failed_turn" (agent/turn_failure_copy.py).
+const FAILED_NOTICES = [/^Your request was not processed\b/, /^This turn did not complete\b/];
+function subagentFailed(msgs) {
+  const last = [...msgs].reverse().find((m) => m.role === 'assistant');
+  return !!last && (last.display_kind === 'failed_turn' || FAILED_NOTICES.some((re) => re.test(String(last.content || ''))));
+}
+const subVerdicts = new Map(); // ended subagent id -> 'failed' | 'ok'
+async function subagentVerdict(row) {
+  if (!subVerdicts.has(row.id)) {
+    try { subVerdicts.set(row.id, subagentFailed((await H.call('messages', row.id)).data || []) ? 'failed' : 'ok'); } catch { return 'ok'; }
+  }
+  return subVerdicts.get(row.id);
+}
+const SUBAGENT_FAILED_SHOW_S = 10 * 60; // a failed subagent stays in the sidebar this long
+const subCards = new Map(); // subagent id -> its card in a chat; kept up to date after the run's reply ends
 async function pollSubagents() {
   if (subPolling) return; subPolling = true;
   try {
@@ -469,15 +485,52 @@ async function pollSubagents() {
     const rows = (res.data || []).filter((r) => r.source === 'subagent');
     const live = rows.filter((r) => !r.ended_at && now - Number(r.last_active || r.started_at || 0) < SUBAGENT_STALE_S).slice(0, 8);
     const doing = await Promise.all(live.map((r) => H.call('messages', r.id).then((m) => subagentDoing(m.data || [])).catch(() => 'Working')));
-    renderSubagents(live, doing, now);
-    syncRunSubagents(rows, new Map(live.map((r, i) => [r.id, doing[i]])));
+    const recent = rows.filter((r) => r.ended_at && now - Number(r.ended_at) < SUBAGENT_FAILED_SHOW_S).slice(0, 8);
+    const verdicts = await Promise.all(recent.map(subagentVerdict));
+    const failed = recent.filter((r, i) => verdicts[i] === 'failed');
+    renderSubagents(live, doing, now, failed);
+    const doingMap = new Map(live.map((r, i) => [r.id, doing[i]]));
+    syncRunSubagents(rows, doingMap);
+    await updateSubCards(rows, doingMap);
   } catch { /* offline: keep the last list */ }
   finally { subPolling = false; }
 }
-function renderSubagents(live, doing, now) {
+async function updateSubCards(rows, doing) {
+  for (const [id, card] of subCards) {
+    if (!card.isConnected || card._done) { subCards.delete(id); continue; }
+    const row = rows.find((x) => x.id === id);
+    if (!row) continue;
+    if (row.ended_at) {
+      const failed = (await subagentVerdict(row)) === 'failed';
+      const reason = failed ? 'failed' : row.end_reason && row.end_reason !== 'agent_close' ? row.end_reason.replace(/_/g, ' ') : 'completed';
+      finishSubagent(card, { status: reason, tool_count: row.tool_call_count, duration_seconds: Number(row.ended_at) - Number(row.started_at) });
+      if (failed) card._foot.textContent = card._foot.textContent.replace(/^failed(?: · )?/, 'Failed: it stopped before finishing · ').replace(/ · $/, '');
+      subCards.delete(id);
+      const g = card.closest('.activity');
+      if (g?._parts) {
+        if (failed) g._parts.errors += 1;
+        if (!g._parts.done && !g._parts.list.querySelector('.spin') && activeRun?.group !== g) g._parts.done = true;
+        updateGroup(g);
+        if (failed) g._parts.last.textContent = `· Subagent failed: ${shortDetail(card.querySelector('.sub-goal')?.textContent || '')}`;
+      }
+    } else if (doing.has(id)) {
+      card._foot.textContent = doing.get(id);
+    }
+  }
+}
+function renderSubagents(live, doing, now, failed = []) {
   const list = $('subagentList'); list.replaceChildren();
   $('subagentCount').textContent = live.length ? String(live.length) : '';
-  if (!live.length) { list.append(el('li', 'sa-empty', 'None running')); return; }
+  for (const r of failed) {
+    const li = el('li', 'sa-item failed');
+    li.append(el('span', 'sa-dot'), el('div', 'sa-goal', subagentGoal(r)), el('div', 'sa-doing', 'Failed: it stopped before finishing'));
+    li.append(el('div', 'sa-meta', [r.model ? modelName(r.model) : 'Model not reported', `ended ${ago(now - Number(r.ended_at))}`].join(' · ')));
+    const parent = sessionNames[r.parent_session_id];
+    li.title = `${subagentGoal(r)}\nFailed${r.model ? ` on ${r.model}` : ''}${parent ? `\nFrom: ${parent.name}` : ''}`;
+    if (parent) { li.classList.add('link'); li.onclick = () => { showTab('chat'); openSession(r.parent_session_id, parent.name, parent.source); }; }
+    list.append(li);
+  }
+  if (!live.length) { if (!failed.length) list.append(el('li', 'sa-empty', 'None running')); return; }
   live.forEach((r, i) => {
     const li = el('li', 'sa-item');
     const parent = sessionNames[r.parent_session_id];
@@ -492,8 +545,9 @@ function renderSubagents(live, doing, now) {
 }
 // Cards in the running chat. Hermes's run stream does not carry subagent events for chat runs,
 // so the cards come from the run chat's child sessions; a subagent.start event, when one arrives, is used too.
+let lastRun = null; // the last finished run: Hermes often hands subagents off in the background, so they outlive the reply
 function syncRunSubagents(rows, doing) {
-  const r = activeRun;
+  const r = activeRun || (lastRun && Date.now() / 1000 - lastRun.endedAt < SUBAGENT_STALE_S ? lastRun : null);
   if (!r || !runVisible(r)) return;
   r.subs = r.subs || new Map();
   for (const row of rows) {
@@ -504,13 +558,7 @@ function syncRunSubagents(rows, doing) {
       card = addSubagent(activityGroup(r), { goal: subagentGoal(row), model: row.model });
       r.subs.set(row.id, card);
     }
-    if (card._done) continue;
-    if (row.ended_at) {
-      const reason = row.end_reason && row.end_reason !== 'agent_close' ? row.end_reason.replace(/_/g, ' ') : 'completed';
-      finishSubagent(card, { status: reason, tool_count: row.tool_call_count, duration_seconds: Number(row.ended_at) - Number(row.started_at) });
-    } else if (doing.has(row.id)) {
-      card._foot.textContent = doing.get(row.id);
-    }
+    if (!card._done) subCards.set(row.id, card); // updateSubCards finishes it, even after the reply ends
   }
 }
 setInterval(pollSubagents, 4000);
@@ -967,6 +1015,7 @@ function setBusy(b) { $('sendBtn').hidden = b; $('stopBtn').hidden = !b; }
 function finishRun() {
   setTimeout(loadModels, 1500); // usage moves after each reply
   const done = activeRun;
+  if (done) { done.endedAt = Date.now() / 1000; lastRun = done; setTimeout(pollSubagents, 300); }
   if (done?.plan) { done.plan.classList.remove('live'); }
   if (done?.sawPlan && runVisible(done)) refreshPlan(done, 2).then(() => done.plan?.classList.remove('live'));
   closeGroup(activeRun);

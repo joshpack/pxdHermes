@@ -302,3 +302,5 @@ details.plat summary { cursor: pointer; color: var(--accent2); font-size: 13px; 
 @keyframes plan-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .plan.live .plan-item.in_progress .plan-mark { animation: none; border-top-color: var(--accent); } }
 .usage-ring.none .ring-track { stroke-dasharray: 3 3; }
+.sa-item.failed .sa-dot { background: var(--danger); box-shadow: none; animation: none; }
+.sa-item.failed .sa-doing { color: var(--danger); }
