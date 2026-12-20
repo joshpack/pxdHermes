@@ -27,7 +27,7 @@ const names = () => [...w.document.querySelectorAll('#connBody .tile-name')].map
 const tile = (n) => [...w.document.querySelectorAll('#connBody .tile')].find((t) => t.querySelector('.tile-name').textContent === n);
 (async () => {
   const errs = []; w.addEventListener('error', (e) => errs.push(e.message));
-  try { w.eval(fs.readFileSync(path.join(src, 'app.js'), 'utf8')); } catch (e) { errs.push(e.message); }
+  try { w.eval(fs.readFileSync(path.join(src, 'logos.js'), 'utf8').replace('"use strict";','').replace('const LOGOS','var LOGOS').replace(/if \(typeof module[^\n]*/, '')); w.eval(fs.readFileSync(path.join(src, 'app.js'), 'utf8')); } catch (e) { errs.push(e.message); }
   await sleep(300);
   w.document.querySelector('[data-tab=connections]').click();
   await sleep(400);
@@ -39,6 +39,11 @@ const tile = (n) => [...w.document.querySelectorAll('#connBody .tile')].find((t)
   check('connected tiles sort first', names().indexOf('Gmail') < names().indexOf('Slack'));
   check('Stripe title cleaned', names().includes('Stripe'));
   check('chips show counts', [...w.document.querySelectorAll('.chip')].map((c) => c.textContent).join('|') === 'All 6|Connected 3|Available 3');
+  check('Gmail has a logo svg', !!tile('Gmail').querySelector('.tile-ic.logo svg path'));
+  check('Slack falls back to letter', tile('Slack').querySelector('.tile-ic').textContent === 'S');
+  const heads = [...w.document.querySelectorAll('.tile-group-title')].map((h) => h.textContent);
+  check('Connected section first', /^Connected/.test(heads[0]));
+  check('not-connected apps section after', /^Apps/.test(heads[1]));
   tile('Cloudflare').click(); await sleep(50);
   check('panel lists 2 Cloudflare accounts', w.document.querySelectorAll('#tilePanel .acct').length === 2);
   w.document.querySelector('#tilePanel .acct button').click(); await sleep(100);

@@ -1495,14 +1495,32 @@ function prettyName(id) {
 }
 const TILE_COLORS = ['#d97757', '#6a9fd8', '#7cc49a', '#b78ad8', '#e0b341', '#5fb8b8', '#d8758f', '#8e9bd8'];
 function tileColor(s) { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return TILE_COLORS[h % TILE_COLORS.length]; }
+// Title/id -> simple-icons slug. Unknown names fall back to a coloured letter.
+const LOGO_ALIASES = { 'google calendar': 'googlecalendar', 'google docs': 'googledocs', 'google drive': 'googledrive', 'google sheets': 'googlesheets', 'google tasks': 'googletasks', 'google slides': 'googleslides', 'google maps': 'googlemaps', 'google chat': 'googlechat', 'google meet': 'google', 'twitter': 'x', 'x (twitter)': 'x', 'home assistant': 'homeassistant', 'bluebubbles': 'imessage', 'imessage': 'imessage', 'wechat': 'wechat', 'weixin': 'wechat', 'wecom': 'wechat' };
+function logoFor(title) {
+  if (typeof LOGOS === 'undefined') return null;
+  const k = String(title || '').toLowerCase().replace(/ mcp$| bot$/, '').trim();
+  return LOGOS[LOGO_ALIASES[k] || k.replace(/[^a-z0-9]/g, '')] || null;
+}
+function tileIcon(title) {
+  const ic = el('span', 'tile-ic');
+  const lg = logoFor(title);
+  if (lg) {
+    ic.classList.add('logo');
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 24 24');
+    const path = document.createElementNS(NS, 'path'); path.setAttribute('d', lg.p); path.setAttribute('fill', lg.c);
+    svg.append(path); ic.append(svg);
+  } else { ic.textContent = tileLetter(title); ic.style.background = tileColor(title); }
+  return ic;
+}
 const tileLetter = (t) => (t.match(/[A-Za-z0-9]/) || ['?'])[0].toUpperCase();
 
 // kind: 'App' | 'MCP' | 'Messaging'; state: 'on' | 'warn' | 'off'
 function makeTile(t) {
   const d = el('button', `tile ${t.state}`);
   d.type = 'button';
-  const ic = el('span', 'tile-ic', tileLetter(t.title));
-  ic.style.background = tileColor(t.title);
+  const ic = tileIcon(t.title);
   const top = el('div', 'tile-top'); top.append(ic, el('span', `dot ${t.state}`));
   d.append(top, el('b', 'tile-name', t.title), el('span', 'tile-sub', t.sub || ''));
   const f = el('div', 'tile-foot'); f.append(el('span', 'tile-kind', t.kind), el('span', `tile-state ${t.state}`, t.label));
@@ -1518,7 +1536,7 @@ function openTilePanel(t) {
   wrap.onclick = (e) => { if (e.target === wrap) closeTilePanel(); };
   const box = el('div', 'tile-box');
   const head = el('div', 'tile-box-head');
-  const ic = el('span', 'tile-ic', tileLetter(t.title)); ic.style.background = tileColor(t.title);
+  const ic = tileIcon(t.title);
   const tt = el('div', 'tile-box-title'); tt.append(el('b', null, t.title), el('span', 'tile-sub', `${t.kind} · ${t.label}`));
   const x = el('button', 'ghost', '✕'); x.onclick = closeTilePanel;
   head.append(ic, tt, x);
@@ -1643,13 +1661,26 @@ async function renderConnections() {
   const bar = el('div', 'tile-bar');
   const search = el('input', 'search'); search.placeholder = 'Search connections…'; search.value = connQuery;
   const chips = el('div', 'chips');
-  const grid = el('div', 'tiles');
+  const grid = el('div', 'tile-groups');
   const match = (t, f) => f === 'all' || (f === 'connected' ? t.state !== 'off' : t.state === 'off');
+  const KIND_TITLES = { App: 'Apps', MCP: 'MCP servers', Messaging: 'Messaging' };
+  const section = (title, list) => {
+    const sec = el('section', 'tile-group');
+    sec.append(el('h3', 'tile-group-title', `${title} · ${list.length}`));
+    const g = el('div', 'tiles'); for (const t of list) g.append(makeTile(t));
+    sec.append(g); return sec;
+  };
   const paint = () => {
     grid.replaceChildren();
     const q = connQuery.trim().toLowerCase();
     const shown = tiles.filter((t) => match(t, connFilter) && (!q || `${t.title} ${t.kind} ${t.sub}`.toLowerCase().includes(q)));
-    for (const t of shown) grid.append(makeTile(t));
+    // Connected (incl. needs-repair) first, then everything else by category.
+    const live = shown.filter((t) => t.state !== 'off');
+    if (live.length) grid.append(section('Connected', live));
+    for (const k of ['App', 'MCP', 'Messaging']) {
+      const rest = shown.filter((t) => t.state === 'off' && t.kind === k);
+      if (rest.length) grid.append(section(live.length || connFilter !== 'connected' ? `${KIND_TITLES[k]} — not connected` : KIND_TITLES[k], rest));
+    }
     if (!shown.length) grid.append(el('p', 'hint', 'Nothing matches.'));
     chips.replaceChildren();
     for (const [f, label] of [['all', 'All'], ['connected', 'Connected'], ['available', 'Available']]) {
