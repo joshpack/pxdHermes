@@ -1,10 +1,17 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell } = require('electron');
+const { spawnSync } = require('node:child_process');
 const fs = require('fs');
 const path = require('path');
 const { api, streamRun } = require('./api');
 const { Connections, withSshDefaults } = require('./connections');
 const updater = require('./updater');
+const { MIN_SIZE, restoreWindow, trackWindow, windowBackend, ozoneArguments } = require('./window-placement');
+
+// Native Wayland does not let clients restore global window coordinates. Use
+// XWayland when present, unless the user explicitly selected another backend.
+const { ozone, display, x11Args } = ozoneArguments(process.argv.slice(1), process.env);
+const { forceX11, canPosition } = windowBackend(process.platform, { ...process.env, DISPLAY: display }, ozone);
 
 const conns = new Connections();
 // Test runs get a throwaway profile so they never touch the user's settings, storage or caches.
@@ -54,14 +61,20 @@ function saveCfg(cfg) {
 
 let cfg;
 let win;
+let saveWindowPlacement;
 const streams = new Map();
 
 function createWindow() {
+  const placementFile = path.join(app.getPath('userData'), 'window-placement.json');
+  const primary = screen.getPrimaryDisplay();
+  const workAreas = [primary, ...screen.getAllDisplays().filter((d) => d.id !== primary.id)].map((d) => d.workArea);
+  const bounds = restoreWindow(placementFile, workAreas, canPosition);
   win = new BrowserWindow({
-    width: 1280, height: 840, minWidth: 820, minHeight: 500,
+    ...bounds, minWidth: Math.min(MIN_SIZE.width, bounds.width), minHeight: Math.min(MIN_SIZE.height, bounds.height),
     title: 'pxd Hermes', icon: path.join(__dirname, 'icon.png'), backgroundColor: '#1f1e1d', autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
+  saveWindowPlacement = trackWindow(win, placementFile, { canPosition });
   win.loadFile(path.join(__dirname, 'index.html'));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -70,7 +83,27 @@ function createWindow() {
   });
 }
 
+function canOpenX11() {
+  // DISPLAY can be stale or unauthenticated. Stay on Wayland unless an X11
+  // client can actually connect using the same desktop session credentials.
+  for (const [command, args] of [['xdpyinfo', []], ['xset', ['q']]]) {
+    const result = spawnSync(command, args, {
+      env: { ...process.env, DISPLAY: display }, stdio: 'ignore', timeout: 1000,
+    });
+    if (result.status === 0) return true;
+  }
+  return false;
+}
+
 app.whenReady().then(() => {
+  if (forceX11 && canOpenX11()) {
+    // Chromium selects Ozone before the app can append command-line switches.
+    const execPath = app.isPackaged && process.env.APPIMAGE ? process.env.APPIMAGE : process.execPath;
+    if (app.relaunch({ execPath, args: x11Args }) !== false) {
+      app.exit(0);
+      return;
+    }
+  }
   cfg = loadCfg();
   // One-time import of connection settings from a JSON file (deleted after reading).
   if (process.env.PXD_HERMES_IMPORT) {
@@ -148,6 +181,7 @@ app.whenReady().then(() => {
     if (!relaunchPath) return false;
     for (const c of streams.values()) c.abort();
     await conns.stop();
+    saveWindowPlacement();
     app.relaunch({ execPath: relaunchPath, args: process.argv.slice(1).filter((a) => !a.startsWith('--remote-debugging-port')) });
     app.exit(0);
     return true;
