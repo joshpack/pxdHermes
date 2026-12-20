@@ -448,11 +448,15 @@ async function openSession(id, title, source) {
     const res = await H.call('messages', id);
     if (revision !== sessionLoadRevision || current !== id) return;
     let histPlan = null;
+    const historicalPlans = [];
     for (const m of res.data || []) {
       if (m.role === 'user') histPlan = null;
       if (m.role === 'tool' && TODO_TOOLS.has(m.tool_name)) {
-        const todos = parseTodos(m.content);
-        if (todos && todos.length) { if (!histPlan) { histPlan = makePlan(); box.append(histPlan); } renderPlan(histPlan, todos, false); histPlan._turnLast = true; }
+        const snapshot = planSnapshot(m);
+        if (snapshot) {
+          if (!histPlan) { histPlan = makePlan(); historicalPlans.push(histPlan); box.append(histPlan); }
+          histPlan._snapshots.push(snapshot);
+        }
         continue;
       }
       if (m.role !== 'user' && m.role !== 'assistant') continue;
@@ -469,9 +473,12 @@ async function openSession(id, title, source) {
         }
       }
     }
+    const models = readPlanModels(id);
+    for (const p of historicalPlans) renderPlan(p, p._snapshots, false, models);
   } catch (e) { if (revision === sessionLoadRevision && current === id) box.append(el('div', 'error', e.message)); }
   if (revision !== sessionLoadRevision || current !== id) return;
   reattachRun(id);
+  if (!activeRun && lastRun?.plan?.isConnected) placePlan(lastRun);
   setWelcome(); scroll();
 }
 
@@ -482,7 +489,7 @@ function reattachRun(id) {
   if (!r || r.sessionId !== id) return;
   r.bubble = null; r.text = ''; r.group = null; r.tools = new Map(); r.subs = new Map();
   if (r.pendingApproval) showApproval(r.runId, r.pendingApproval);
-  if (r.plan) { $('messages').querySelectorAll('.plan').forEach((x) => { if (x._turnLast) x.remove(); }); $('messages').append(r.plan); }
+  placePlan(r);
   if (r.thinking && !r.thinking.hidden) $('messages').append(r.thinking);
 }
 
@@ -560,25 +567,69 @@ function parseTodos(content) {
       .map((t) => ({ id: String(t.id ?? ''), content: t.content, status: String(t.status || 'pending'), parent: t.parent ? String(t.parent) : '' }));
   } catch { return null; }
 }
-// The latest full list in a chat's messages: todo_list always returns the whole current list.
-function todosFromMessages(msgs) {
+function planSnapshot(m) {
+  const todos = parseTodos(m.content);
+  return todos && { todos, time: m.timestamp, call: m.tool_call_id };
+}
+// Each todo result is a full snapshot. Replay the turn so fast updates and reopened chats
+// use server timestamps, not when the desktop happened to observe each transition.
+function planFromMessages(msgs, calls) {
+  const snapshots = [];
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
-    if (m.role === 'user') return null; // only this turn's plan
-    if (m.role === 'tool' && TODO_TOOLS.has(m.tool_name)) { const t = parseTodos(m.content); if (t) return t; }
+    if (m.role === 'user') break;
+    if (m.role === 'tool' && calls.has(m.tool_call_id) && TODO_TOOLS.has(m.tool_name)) {
+      const snapshot = planSnapshot(m);
+      if (snapshot) snapshots.push(snapshot);
+    }
   }
-  return null;
+  return snapshots.reverse();
+}
+const PLAN_MODELS_KEY = 'pxdh.planModels.';
+function readPlanModels(id) {
+  try { return new Map(JSON.parse(localStorage.getItem(PLAN_MODELS_KEY + id) || '[]')); } catch { return new Map(); }
+}
+function rememberPlanModels(r) {
+  const models = readPlanModels(r.sessionId);
+  const model = r.planModel || r.requestedModel;
+  for (const call of r.planCalls || []) models.set(call, [model, !!r.planModel]);
+  try { localStorage.setItem(PLAN_MODELS_KEY + r.sessionId, JSON.stringify([...models].slice(-256))); } catch { /* storage unavailable */ }
+  return models;
+}
+function checklistRows(snapshots) {
+  let previous = new Map();
+  for (const { todos, time, call } of snapshots) {
+    previous = new Map(todos.map((t) => {
+      const before = t.id ? previous.get(t.id) : null;
+      const state = before?.status === t.status ? { start: before.start, elapsed: before.elapsed, call: before.call } : {};
+      if (t.status === 'in_progress' && before?.status !== 'in_progress') state.start = time;
+      if (t.status === 'completed' && before?.status !== 'completed') {
+        if (before?.status === 'in_progress' && Number.isFinite(before.start) && Number.isFinite(time) && time >= before.start) state.elapsed = time - before.start;
+        state.call = call;
+      }
+      return [t.id || t, { ...t, ...state }];
+    }));
+  }
+  return [...previous.values()];
+}
+function planDuration(seconds) {
+  if (!Number.isFinite(seconds)) return 'Time unavailable';
+  if (seconds < 1) return '<1s';
+  const s = Math.floor(seconds);
+  return [s >= 3600 ? `${Math.floor(s / 3600)}h` : '', s >= 60 ? `${Math.floor(s / 60) % 60}m` : '', `${s % 60}s`].filter(Boolean).join(' ');
 }
 function makePlan() {
   const p = el('div', 'plan'); p.setAttribute('role', 'group'); p.setAttribute('aria-label', 'Hermes’s plan');
+  p._snapshots = [];
   const head = el('div', 'plan-head'); p._count = el('span', 'plan-n', '');
   head.append(el('span', 'plan-title', 'Plan'), p._count);
   p._list = el('ul', 'plan-list'); p.append(head, p._list);
   return p;
 }
 const PLAN_MARK = { completed: '✓', cancelled: '–', in_progress: '', pending: '' };
-function renderPlan(p, todos, live) {
-  p._todos = todos;
+function renderPlan(p, snapshots, live, models) {
+  p._snapshots = snapshots;
+  const todos = checklistRows(snapshots);
   p.classList.toggle('live', !!live);
   const done = todos.filter((t) => t.status === 'completed').length;
   const total = todos.filter((t) => t.status !== 'cancelled').length;
@@ -587,29 +638,40 @@ function renderPlan(p, todos, live) {
     const status = ['pending', 'in_progress', 'completed', 'cancelled'].includes(t.status) ? t.status : 'pending';
     const li = el('li', `plan-item ${status}${t.parent ? ' sub' : ''}`);
     const mark = el('span', 'plan-mark', PLAN_MARK[status]); mark.setAttribute('aria-hidden', 'true');
-    li.append(mark, el('span', 'plan-text', t.content));
-    li.setAttribute('aria-label', `${t.content}: ${status.replace('_', ' ')}`);
+    const text = el('div', 'plan-step');
+    text.append(el('span', 'plan-text', t.content));
+    const [model, confirmed] = models.get(t.call) || [];
+    const meta = status === 'completed' ? `${planDuration(t.elapsed)} · ${model ? `${confirmed ? 'Run' : 'Requested'} model: ${model}` : 'Model unavailable'}` : '';
+    if (meta) text.append(el('span', 'plan-meta', meta));
+    li.append(mark, text);
+    li.setAttribute('aria-label', `${t.content}: ${status.replace('_', ' ')}${meta ? `; ${meta}` : ''}`);
     return li;
   }));
 }
 // After a todo_list call, read the full list Hermes stored (the run stream carries no result for chat runs).
-async function refreshPlan(r, tries = 4) {
-  for (let i = 0; i < tries; i++) {
+async function refreshPlan(r, call) {
+  const revision = r.planRevision = (r.planRevision || 0) + 1;
+  for (let i = 0; i < 4; i++) {
     if (i) await new Promise((ok) => setTimeout(ok, 600));
-    let todos = null;
-    try { todos = todosFromMessages((await H.call('messages', r.sessionId)).data || []); } catch { /* try again */ }
-    if (!todos || !todos.length) continue;
-    if (r.plan && JSON.stringify(r.plan._todos) === JSON.stringify(todos) && i < tries - 1) continue;
+    if (revision !== r.planRevision) return;
+    let snapshots;
+    try { snapshots = planFromMessages((await H.call('messages', r.sessionId)).data || [], r.planCalls); } catch { /* try again */ }
+    if (revision !== r.planRevision) return;
+    if (!snapshots?.some((s) => s.call === call)) continue;
     if (!r.plan) r.plan = makePlan();
-    renderPlan(r.plan, todos, activeRun === r);
-    placePlan(r); scroll();
-    return;
+    renderPlan(r.plan, snapshots, activeRun === r, r.planModels);
+    if (runVisible(r) && (!activeRun || activeRun === r)) { placePlan(r); scroll(); }
+    // A newer result can appear while an earlier one is still missing from the projection.
+    const seen = new Set(snapshots.map((s) => s.call));
+    if ([...r.planCalls].every((id) => seen.has(id))) return;
   }
 }
 // The plan stays pinned just above the live status line while the run works.
 function placePlan(r) {
   if (!r.plan || !runVisible(r)) return;
   const box = $('messages');
+  const previous = [...box.querySelectorAll('.plan')].find((p) => p !== r.plan && p._snapshots.some((s) => r.planCalls.has(s.call)));
+  if (previous) previous.replaceWith(r.plan);
   if (r.thinking && r.thinking.isConnected) { if (r.plan.nextElementSibling !== r.thinking) box.insertBefore(r.plan, r.thinking); }
   else if (!r.plan.isConnected) box.append(r.plan);
 }
@@ -1379,9 +1441,10 @@ $('composer').onsubmit = async (e) => {
     input.value = ''; input.style.height = 'auto';
     const sessionId = current;
     const selectionRevision = usageSelectionRevision;
-    const run = await H.call('startRun', sessionId, text, cfg.model || null, runModelOptions(), RUN_INSTRUCTIONS);
+    const requested = cfg.model || null;
+    const run = await H.call('startRun', sessionId, text, requested, runModelOptions(), RUN_INSTRUCTIONS);
     rememberChat({ id: sessionId, runId: run.run_id });
-    activeRun = { runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
+    activeRun = { runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, requestedModel: requested?.model || '', model: requested?.model || modelOptions?.model || '' };
     sending = false;
     setBusy(true);
     await H.stream(run.run_id);
@@ -1408,8 +1471,7 @@ function finishRun() {
     for (const row of handoffs.get(done.sessionId)?.values() || []) if (row.reviewRun === done.runId && row.state === 'running') row.state = 'unknown';
     renderHandoffs();
   }
-  if (done?.plan) { done.plan.classList.remove('live'); }
-  if (done?.sawPlan && runVisible(done)) refreshPlan(done, 2).then(() => done.plan?.classList.remove('live'));
+  if (done?.plan) renderPlan(done.plan, done.plan._snapshots, false, done.planModels);
   if (done) for (const { row } of done.tools.values()) {
     if (row.dataset.toolState === 'Running') row.dataset.toolState = 'No result reported';
   }
@@ -1423,6 +1485,15 @@ H.onRunEvent((runId, ev) => {
   const r = activeRun;
   if (!r || r.runId !== runId) return;
   trackHandoffEvent(r, ev);
+  if (ev.event === 'run.completed') {
+    r.planModel = typeof ev.runtime?.model === 'string' ? ev.runtime.model.trim() : '';
+    if (r.planCalls?.size) r.planModels = rememberPlanModels(r);
+  }
+  if (ev.event === 'tool.completed' && TODO_TOOLS.has(ev.tool) && !ev.error && ev.tool_call_id) {
+    (r.planCalls ||= new Set()).add(ev.tool_call_id);
+    r.planModels = rememberPlanModels(r);
+    void refreshPlan(r, ev.tool_call_id);
+  }
   if (ev.event === 'run.completed' && r.selectionRevision === usageSelectionRevision) {
     usageRoute = typeof ev.runtime?.provider === 'string' ? ev.runtime.provider.trim() || null : null;
     renderUsage();
@@ -1452,13 +1523,13 @@ H.onRunEvent((runId, ev) => {
     case 'tool.started': {
       if (r.bubble) r.bubble.classList.remove('streaming');
       r.bubble = null; r.text = '';
-      if (TODO_TOOLS.has(ev.tool)) { r.sawPlan = true; break; } // drawn as the plan checklist instead
+      if (TODO_TOOLS.has(ev.tool)) break; // drawn as the plan checklist instead
       const g = activityGroup(r);
       r.tools.set(ev.tool_call_id || ev.tool, { g, row: addStep(g, ev.tool, ev.preview) });
       scroll(); break;
     }
     case 'tool.completed': {
-      if (TODO_TOOLS.has(ev.tool)) { r.sawPlan = true; refreshPlan(r); break; }
+      if (TODO_TOOLS.has(ev.tool)) break;
       const key = ev.tool_call_id || ev.tool;
       const t = r.tools.get(key) || [...r.tools.entries()].find(([, v]) => v.row._name === ev.tool)?.[1];
       if (t) { finishStep(t.g, t.row, !!ev.error, ev.preview, ev.duration); r.tools.delete(t === r.tools.get(key) ? key : [...r.tools.keys()].find((k) => r.tools.get(k) === t)); }

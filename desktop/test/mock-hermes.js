@@ -86,15 +86,23 @@ function start(port = 0, key = 'testkey') {
         return undefined;
       }
       // todo_list as Hermes stores it: the run stream carries no result, the full list is in the chat's messages.
+      const partialPlan = r.input === 'second task with partial plan metadata';
       const plan = (st) => [['1', 'Read the PR workflow'], ['2', 'Check the test logs'], ['3', 'Clean up /tmp/x']].map(([id, content], i) => ({ id, content, status: st[i] }));
       const todo = async (callId, st, merge) => {
+        callId = `${runId}-${callId}`;
         ev('tool.started', { tool: 'todo_list', preview: `${merge ? 'updating' : 'planning'} 3 task(s)`, tool_call_id: callId });
         const items = plan(st);
-        msgs.get(r.session_id)?.push(
+        const rows = [
           { role: 'assistant', content: '', tool_calls: [{ id: callId, type: 'function', function: { name: 'todo_list', arguments: JSON.stringify({ todos: items, merge }) } }] },
-          { role: 'tool', tool_name: 'todo_list', tool_call_id: callId, content: JSON.stringify({ todos: items, revision: 1, summary: { total: 3 } }) });
+          { role: 'tool', tool_name: 'todo_list', tool_call_id: callId, timestamp: partialPlan && callId.endsWith('p4') ? null : 1700000000 + 12 * Number(callId.slice(-1)), content: JSON.stringify({ todos: items, revision: 1, summary: { total: 3 } }) }];
+        const transcript = msgs.get(r.session_id);
+        if (partialPlan && callId.endsWith('p1')) {
+          const index = transcript.length;
+          setTimeout(() => transcript.splice(index, 0, ...rows), 850);
+        } else if (partialPlan && callId.endsWith('p4')) setTimeout(() => transcript.push(...rows), 1250);
+        else transcript.push(...rows);
         ev('tool.completed', { tool: 'todo_list', duration: 0, error: false, preview: '', tool_call_id: callId });
-        await wait(Number(process.env.MOCK_PLAN_MS || 300));
+        await wait(partialPlan && callId.endsWith('p2') ? 1500 : Number(process.env.MOCK_PLAN_MS || 300));
       };
       if (!r.planned) msgs.get(r.session_id)?.push({ role: 'user', content: r.input });
       await todo('p1', ['in_progress', 'pending', 'pending'], false);
@@ -141,7 +149,7 @@ function start(port = 0, key = 'testkey') {
       const out = `Done (${choice}).\n\n### Fallback Chain (ordered)\n\n| Order | Provider | Model |\n|---|---|---|\n| 1 | \`openrouter\` (free) | \`nemotron\` |\n| 2 | \`custom\` | **glm-5.3** |\n\n- item one\n- item two\n\n\`\`\`python\ndef hi():\n    return 1\n\`\`\`\n\n[link](https://example.com) <img src=x onerror=alert(1)><script>alert(2)</script>`;
       await todo('p4', ['completed', 'completed', 'completed'], true);
       msgs.get(r.session_id)?.push({ role: 'assistant', content: out });
-      ev('run.completed', { output: out, ...(choice === 'once' ? { usage: { input_tokens: 1200, output_tokens: 34, total_tokens: 1234 } } : {}), runtime: { provider: 'openai-codex', model: 'gpt-6.3-astra-served', route_source: 'raw_request' } });
+      ev('run.completed', { output: out, ...(choice === 'once' ? { usage: { input_tokens: 1200, output_tokens: 34, total_tokens: 1234 } } : {}), runtime: { provider: 'openai-codex', model: partialPlan ? '' : 'gpt-6.3-astra-served', route_source: 'raw_request' } });
       res.end(': stream closed\n\n');
       return undefined;
     }
