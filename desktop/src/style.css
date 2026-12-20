@@ -40,7 +40,9 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 #sessionList li:hover { background: rgba(255,255,255,0.05); color: var(--text); }
 #sessionList li.sel { background: rgba(255,255,255,0.09); color: var(--text); }
 .conn { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); padding: 10px 12px 2px; border-top: 1px solid var(--line); }
-.conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); margin-top: 0; }
+.conn-version { margin-inline-start: auto; white-space: nowrap; color: var(--dim); }
+.conn-version:empty { display: none; }
 .conn.ok .dot { background: var(--ok); box-shadow: 0 0 8px var(--ok); } .conn.bad .dot { background: var(--danger); }
 
 /* Pages */

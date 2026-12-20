@@ -1347,6 +1347,7 @@ async function initUpdates() {
   if (!H.updateStatus) return;
   const st = await H.updateStatus();
   $('appVersion').textContent = st.currentVersion;
+  $('connVersion').textContent = st.currentVersion ? `v${st.currentVersion}` : '';
   $('autoUpdate').checked = st.autoCheck;
   $('updateStatus').textContent = st.canInstall ? 'Not checked yet.' : `Not checked yet. ${st.why}`;
   if (st.autoCheck) { setTimeout(() => checkUpdates(false), 8000); }

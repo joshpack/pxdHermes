@@ -53,8 +53,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cdp('Runtime.enable');
     ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.text); });
 
-    await waitFor("document.getElementById('conn').textContent === 'Connected'", 'connection');
-    check('shows Connected', true);
+    await waitFor("document.querySelector('#conn .txt').textContent === 'Connected'", 'connection');
+    check('connection dot is vertically aligned with the status label', await js(`(() => {
+      const center = (selector) => { const {top, height} = document.querySelector(selector).getBoundingClientRect(); return top + height / 2; };
+      return Math.abs(center('#conn .dot') - center('#conn .txt')) < 1;
+    })()`));
+    await waitFor("document.querySelector('#connVersion')?.textContent === " + JSON.stringify(`v${PKG_VERSION}`), 'version beside connection status');
+    check('version is visible in the connection row', await js("document.querySelector('#conn > #connVersion').getBoundingClientRect().width > 0"));
     await waitFor("document.querySelectorAll('#sessionList li').length > 0", 'sessions');
     await js("document.querySelector('#sessionList li').click()");
     await waitFor("document.querySelectorAll('#messages .msg').length === 2", 'history');
@@ -244,7 +249,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // Reasoning/Speed choices survive a restart (kept per provider:model).
     await js("location.reload()");
     await sleep(800);
-    await waitFor("document.getElementById('conn').textContent === 'Connected'", 'reconnect after reload');
+    await waitFor("document.querySelector('#conn .txt').textContent === 'Connected'", 'reconnect after reload');
     await js("document.getElementById('modelBtn').click()");
     await waitFor("document.querySelectorAll('#modelList .opt').length > 0", 'model menu after reload');
     await js("[...document.querySelectorAll('#modelList .opt')].find(o=>o.textContent==='GPT-6.3 Astra').click(); document.body.click()");

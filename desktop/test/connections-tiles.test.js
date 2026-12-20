@@ -8,10 +8,15 @@ const src = path.join(__dirname, '../src');
 const html = fs.readFileSync(path.join(src, 'index.html'), 'utf8').replace(/<script src="[^"]*"><\/script>/g, '');
 const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://localhost/' });
 const w = dom.window;
+const sidebarStyle = w.document.createElement('style');
+sidebarStyle.textContent = fs.readFileSync(path.join(src, 'style.css'), 'utf8');
+w.document.head.append(sidebarStyle);
+const version = require('../package.json').version;
 const LIST = 'gmail  connected\ncloudflare_mcp  connected\ngoogledrive  connected\nslack  not connected\nnotion  not connected\nstripe_mcp  not connected\n';
 const ACCTS = 'cloudflare_mcp  cloudflare_mcp_foud-noah (unnamed)      active\ncloudflare_mcp  cloudflare_mcp_rolled-flake (unnamed)   failed\ngmail           gmail_lapon-dome (unnamed)              active\ngoogledrive     googledrive_x-y (unnamed)               active\n1 retired (use --all to list)\n';
 const calls = [];
 w.hermes = {
+  updateStatus: async () => ({ currentVersion: version, autoCheck: false, canInstall: true }),
   getCfg: async () => ({ sshHost: 'fake', sshUser: 'hermes', baseUrl: 'http://x', apiKey: 'k' }), setCfg: async () => {},
   call: async () => ({}), connState: async () => ({ status: 'off' }), connStart: async () => { throw new Error('no backend in test'); }, connStop: async () => {},
   hostedList: async () => Connections.parseHosted(LIST, ACCTS),
@@ -29,6 +34,9 @@ const tile = (n) => [...w.document.querySelectorAll('#connBody .tile')].find((t)
   const errs = []; w.addEventListener('error', (e) => errs.push(e.message));
   try { w.eval(fs.readFileSync(path.join(src, 'logos.js'), 'utf8').replace('"use strict";','').replace('const LOGOS','var LOGOS').replace(/if \(typeof module[^\n]*/, '')); w.eval(fs.readFileSync(path.join(src, 'app.js'), 'utf8')); } catch (e) { errs.push(e.message); }
   await sleep(300);
+  const dot = w.document.querySelector('#conn .dot');
+  check('sidebar dot has no vertical offset', parseFloat(w.getComputedStyle(dot).marginTop) === 0);
+  check('sidebar shows the running app version', w.document.querySelector('#conn > #connVersion')?.textContent === `v${version}`);
   w.document.querySelector('[data-tab=connections]').click();
   await sleep(400);
   check('six app tiles render', names().length === 6);
