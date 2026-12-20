@@ -6,6 +6,9 @@ on:
     paths: ['desktop/**', '.github/workflows/linux.yml']
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   linux:
     runs-on: ubuntu-latest
@@ -34,6 +37,20 @@ jobs:
         run: npm run dist:linux
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Draft GitHub release (you publish it)
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          cd dist
+          sha256sum *.AppImage *.pacman > SHA256SUMS
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$V already exists; leaving it alone."
+          else
+            gh release create "v$V" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+              --title "pxd Hermes $V" --generate-notes *.AppImage *.pacman SHA256SUMS
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: pxd-Hermes-linux
