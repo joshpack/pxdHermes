@@ -136,7 +136,8 @@ app.whenReady().then(() => {
     streams.set(runId, ctl);
     const send = (ev) => { if (!e.sender.isDestroyed()) e.sender.send('run:event', runId, ev); };
     streamRun(cfg, runId, send, ctl.signal)
-      .catch((err) => { if (err.name !== 'AbortError') send({ event: 'client.error', error: err.message }); })
+      // A dropped stream doesn't end the run on Hermes: tell the window so it can keep following the run.
+      .catch((err) => { if (err.name !== 'AbortError') send({ event: 'client.lost', error: err.message }); })
       .finally(() => { streams.delete(runId); send({ event: 'client.closed' }); });
     return true;
   });

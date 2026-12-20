@@ -1167,6 +1167,14 @@ $('composer').onsubmit = async (e) => {
 
 $('stopBtn').onclick = async () => { if (activeRun) { try { await H.call('stopRun', activeRun.runId); } catch { /* already done */ } } };
 function setBusy(b) { $('sendBtn').hidden = b; $('stopBtn').hidden = !b; }
+// The event stream dropped but the run may still be going on Hermes: stop drawing it live and follow it
+// like a run left over from a restart, then reload the chat when it ends.
+function lostRun(r) {
+  const title = $('convTitle').textContent; const source = currentSource; const visible = runVisible(r);
+  finishRun();
+  rememberChat({ id: r.sessionId, runId: r.runId });
+  if (visible && current === r.sessionId) followOrphanRun(r.sessionId, title, source, r.runId);
+}
 function finishRun() {
   setTimeout(loadModels, 1500); // usage moves after each reply
   const done = activeRun;
@@ -1190,6 +1198,7 @@ H.onRunEvent((runId, ev) => {
   if (ev.event === 'subagent.start') { if (ev.child_session_id && ev.goal) subGoals.set(ev.child_session_id, shortDetail(ev.goal)); setTimeout(pollSubagents, 300); }
   if (ev.event === 'subagent.complete') setTimeout(pollSubagents, 300);
   if ((ev.event === 'tool.started' || ev.event === 'tool.completed') && ev.tool === 'delegate_task') setTimeout(pollSubagents, 300);
+  if (ev.event === 'client.lost') { lostRun(r); return; }
   if (ev.event === 'approval.request') r.pendingApproval = ev;
   else if (ev.event === 'approval.responded') r.pendingApproval = null;
   if (ev.event === 'message.delta' || ev.event === 'message.interim' || ev.event === 'tool.started' || ev.event === 'subagent.start' || ev.event === 'approval.request') { /* status follows below */ }

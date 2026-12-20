@@ -48,14 +48,28 @@ function makeSseParser(onEvent) {
   };
 }
 
-async function streamRun(cfg, runId, onEvent, signal) {
-  const res = await fetch(url(cfg, `/v1/runs/${encodeURIComponent(runId)}/events`), {
-    headers: headers(cfg, { Accept: 'text/event-stream' }), signal,
+// Read the run's event stream with node's http module, not fetch: fetch (undici) drops a response body that
+// sends nothing for 5 minutes ("terminated"), and a Hermes run can stay silent that long during one tool call.
+function streamRun(cfg, runId, onEvent, signal) {
+  const target = new URL(url(cfg, `/v1/runs/${encodeURIComponent(runId)}/events`));
+  const mod = target.protocol === 'https:' ? require('https') : require('http');
+  return new Promise((resolve, reject) => {
+    const req = mod.request(target, { method: 'GET', headers: headers(cfg, { Accept: 'text/event-stream' }), signal }, (res) => {
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        res.resume();
+        return reject(new Error(`${res.statusCode}: could not open event stream`));
+      }
+      const parse = makeSseParser(onEvent);
+      res.setEncoding('utf8');
+      res.on('data', parse);
+      res.on('end', () => (res.complete ? resolve() : reject(new Error('event stream ended early'))));
+      res.on('aborted', () => reject(new Error('event stream was cut off')));
+      res.on('error', reject);
+    });
+    req.on('socket', (sock) => sock.setKeepAlive(true, 30000));
+    req.on('error', reject);
+    req.end();
   });
-  if (!res.ok) throw new Error(`${res.status}: could not open event stream`);
-  const parse = makeSseParser(onEvent);
-  const dec = new TextDecoder();
-  for await (const chunk of res.body) parse(dec.decode(chunk, { stream: true }));
 }
 
 const api = {
