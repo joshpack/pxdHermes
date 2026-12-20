@@ -25,6 +25,7 @@
   <ul id="subagentList" class="sa-list" aria-live="polite"><li class="sa-empty">None running</li></ul>
   <div class="section-label">Recent</div>
   <ul id="sessionList"></ul>
+  <button id="updateNote" class="update-note" type="button" hidden></button>
   <div id="conn" class="conn"><span class="dot"></span><span class="txt">Not connected</span></div>
 </aside>
 
@@ -139,6 +140,16 @@
       <div><button class="primary" type="submit">Save and test</button> <span id="cfgStatus"></span></div>
       <p class="hint">Keys are stored encrypted with Windows' own protection for your account.</p>
     </form>
+    <h2>Updates</h2>
+    <div class="card" id="updateCard">
+      <div><strong>pxd Hermes <span id="appVersion"></span></strong></div>
+      <label class="check"><input id="autoUpdate" type="checkbox"> Check for updates automatically</label>
+      <div id="updateStatus" class="hint" aria-live="polite"></div>
+      <div id="updateNotes" class="update-notes" hidden></div>
+      <div id="updateBar" class="update-bar" hidden><span id="updateFill"></span></div>
+      <div class="update-acts"><button id="updateCheckBtn" class="ghost" type="button">Check now</button> <button id="updateInstallBtn" class="primary" type="button" hidden>Update and restart</button> <button id="updatePageBtn" class="ghost" type="button" hidden>Open release page</button></div>
+      <p class="hint">Updates come from the published releases on GitHub (joshpack/pxdHermes). Each download is checked against the release's SHA256SUMS before it is installed.</p>
+    </div>
   </div>
 </section>
 <script src="vendor/marked.js"></script>

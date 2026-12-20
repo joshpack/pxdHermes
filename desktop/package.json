@@ -1,13 +1,13 @@
 {
   "name": "pxd-hermes",
   "productName": "pxd Hermes",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Desktop client for a Hermes Agent API server",
   "main": "src/main.js",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/api.test.js test/approval.test.js",
+    "test": "node --test test/api.test.js test/approval.test.js test/updater.test.js",
     "dist": "electron-builder --win nsis",
     "dist:linux": "electron-builder --linux AppImage pacman --publish never"
   },

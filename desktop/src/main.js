@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { api, streamRun } = require('./api');
 const { Connections } = require('./connections');
+const updater = require('./updater');
 
 const conns = new Connections();
 // Test runs get a throwaway profile so they never touch the user's settings, storage or caches.
@@ -122,6 +123,37 @@ app.whenReady().then(() => {
       .finally(() => { streams.delete(runId); send({ event: 'client.closed' }); });
     return true;
   });
+  // ---- self-update from GitHub Releases (see updater.js) ----
+  // Tests may point the check at a local mock; a normal run always asks api.github.com.
+  const updateApi = process.env.PXD_HERMES_TEST_CFG && process.env.PXD_HERMES_UPDATE_API ? process.env.PXD_HERMES_UPDATE_API : undefined;
+  const updateKind = () => (process.env.PXD_HERMES_TEST_CFG ? { canInstall: false, why: 'Test run.' } : updater.installKind());
+  let lastUpdate = null; let relaunchPath = null;
+  ipcMain.handle('update:status', () => ({ currentVersion: app.getVersion(), ...updateKind(), autoCheck: cfg.autoUpdateCheck !== false, last: lastUpdate }));
+  ipcMain.handle('update:check', async () => {
+    lastUpdate = await updater.checkForUpdate({ currentVersion: app.getVersion(), ...(updateApi ? { apiBase: updateApi } : {}) });
+    return { ...lastUpdate, ...updateKind() };
+  });
+  ipcMain.handle('update:install', async (e) => {
+    if (!lastUpdate?.available) throw new Error('No update to install.');
+    const send = (p) => { if (!e.sender.isDestroyed()) e.sender.send('update:progress', p); };
+    const res = await updater.installUpdate(lastUpdate, { kind: updateKind(), onProgress: send });
+    relaunchPath = res.relaunch;
+    return true;
+  });
+  ipcMain.handle('update:restart', async () => {
+    if (!relaunchPath) return false;
+    for (const c of streams.values()) c.abort();
+    await conns.stop();
+    app.relaunch({ execPath: relaunchPath, args: process.argv.slice(1).filter((a) => !a.startsWith('--remote-debugging-port')) });
+    app.exit(0);
+    return true;
+  });
+  ipcMain.handle('update:open', () => {
+    const url = lastUpdate?.pageUrl || `https://github.com/${updater.REPO}/releases`;
+    if (/^https:\/\/github\.com\//.test(url) || updateApi) shell.openExternal(url);
+    return true;
+  });
+  setTimeout(() => { try { if (!process.env.PXD_HERMES_TEST_CFG) updater.cleanupOld(); } catch { /* next start */ } }, 15000);
   createWindow();
 });
 

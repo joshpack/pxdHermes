@@ -319,3 +319,11 @@ details.plat summary { cursor: pointer; color: var(--accent2); font-size: 13px; 
 .days .day:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sched-sum { font-size: 13.5px; color: var(--text); padding: 8px 12px; border-radius: 10px; background: rgba(124,196,154,0.08); border: 1px solid rgba(124,196,154,0.18); }
 .sched-sum.bad { background: rgba(229,121,107,0.08); border-color: rgba(229,121,107,0.25); color: var(--danger); }
+
+/* ---------- updates ---------- */
+.update-note { margin: 0 10px 8px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--accent); background: rgba(217,119,87,0.16); color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.update-note:hover { background: rgba(217,119,87,0.26); }
+.update-note::before { content: "↑ "; color: var(--accent2); }
+.update-notes { white-space: pre-wrap; font-size: 13px; color: var(--dim); max-height: 180px; overflow: auto; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,0.2); }
+.update-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.update-bar span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }

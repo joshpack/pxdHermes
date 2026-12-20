@@ -17,7 +17,7 @@ function start(port = 0, key = 'testkey') {
   const server = http.createServer(async (req, res) => {
     seen.push({ method: req.method, url: req.url, headers: req.headers });
     const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
-    if (req.url !== '/health' && req.headers.authorization !== `Bearer ${key}`) return send(401, { error: { message: 'Invalid API key' } });
+    if (req.url !== '/health' && !req.url.startsWith('/repos/') && req.headers.authorization !== `Bearer ${key}`) return send(401, { error: { message: 'Invalid API key' } });
     let body = '';
     for await (const c of req) body += c;
     const json = body ? JSON.parse(body) : {};
@@ -132,6 +132,11 @@ function start(port = 0, key = 'testkey') {
       ev('run.completed', { output: out, runtime: { provider: 'openai-codex', model: 'gpt-6.3-astra-served', route_source: 'raw_request' } });
       res.end(': stream closed\n\n');
       return undefined;
+    }
+    // Stands in for GitHub's latest-release API for the app's update check.
+    if (p === '/repos/joshpack/pxdHermes/releases/latest') {
+      return send(200, { tag_name: 'v9.9.9', body: 'Mock release notes', html_url: 'http://127.0.0.1/rel',
+        assets: [{ name: 'pxd-Hermes-9.9.9-x86_64.AppImage', browser_download_url: 'http://127.0.0.1/a', size: 1 }, { name: 'SHA256SUMS', browser_download_url: 'http://127.0.0.1/s' }] });
     }
     if (p === '/api/jobs' && req.method === 'GET') return send(200, { jobs });
     if (p === '/api/jobs' && req.method === 'POST') {

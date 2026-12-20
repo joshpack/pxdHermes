@@ -1317,6 +1317,68 @@ $('jobForm').onsubmit = async (e) => {
   } catch (err) { alert(err.message); }
 };
 
+// ---------- updates (GitHub Releases; the work happens in the main process, updater.js) ----------
+let updateInfo = null; let updateBusy = false;
+const UPDATE_EVERY_MS = 6 * 3600 * 1000;
+function showUpdate(info, kind) {
+  updateInfo = info;
+  const note = $('updateNote');
+  const avail = !!info?.available;
+  note.hidden = !avail;
+  if (avail) { note.textContent = `Update to ${info.version}`; note.title = `pxd Hermes ${info.version} is available (you have ${info.currentVersion}). Click for details.`; }
+  $('updateNotes').hidden = !avail || !info.notes;
+  $('updateNotes').textContent = avail ? info.notes : '';
+  const can = avail && kind?.canInstall && info.appImage && info.sums;
+  $('updateInstallBtn').hidden = !can;
+  $('updatePageBtn').hidden = !avail || !!can;
+  if (!info) return;
+  if (avail) {
+    const why = can ? '' : kind?.canInstall === false ? ` ${kind.why}` : !info.appImage ? ' This release has no Linux AppImage.' : !info.sums ? ' This release has no checksums, so it cannot be installed from here.' : '';
+    $('updateStatus').textContent = `Version ${info.version} is available. You have ${info.currentVersion}.${why}`;
+  } else $('updateStatus').textContent = info.reason || `You have the latest version (${info.currentVersion}).`;
+}
+async function checkUpdates(manual) {
+  if (updateBusy) return;
+  if (manual) $('updateStatus').textContent = 'Checking…';
+  try { const r = await H.updateCheck(); showUpdate(r, r); }
+  catch (e) { if (manual) $('updateStatus').textContent = `Could not check: ${e.message}`; }
+}
+async function initUpdates() {
+  if (!H.updateStatus) return;
+  const st = await H.updateStatus();
+  $('appVersion').textContent = st.currentVersion;
+  $('autoUpdate').checked = st.autoCheck;
+  $('updateStatus').textContent = st.canInstall ? 'Not checked yet.' : `Not checked yet. ${st.why}`;
+  if (st.autoCheck) { setTimeout(() => checkUpdates(false), 8000); }
+  setInterval(() => { if ($('autoUpdate').checked) checkUpdates(false); }, UPDATE_EVERY_MS);
+}
+$('autoUpdate').onchange = () => H.setCfg({ autoUpdateCheck: $('autoUpdate').checked });
+$('updateCheckBtn').onclick = () => checkUpdates(true);
+$('updateNote').onclick = () => { showTab('settings'); $('updateCard').scrollIntoView({ block: 'center' }); };
+$('updatePageBtn').onclick = () => H.updateOpen();
+$('updateInstallBtn').onclick = async () => {
+  if (updateBusy || !updateInfo?.available) return;
+  if (activeRun && !confirm('Hermes is still working on a reply. Restarting will stop following it here (it keeps running on the server). Update now?')) return;
+  updateBusy = true;
+  $('updateInstallBtn').disabled = true; $('updateCheckBtn').disabled = true; $('updateBar').hidden = false;
+  try {
+    await H.updateInstall();
+    $('updateStatus').textContent = `Installed ${updateInfo.version}. Restarting…`;
+    await H.updateRestart();
+  } catch (e) {
+    $('updateStatus').textContent = `Update failed: ${e.message} Your current version is unchanged.`;
+    $('updateBar').hidden = true;
+  } finally { updateBusy = false; $('updateInstallBtn').disabled = false; $('updateCheckBtn').disabled = false; }
+};
+H.onUpdateProgress?.((p) => {
+  if (p.step === 'download') {
+    const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+    $('updateFill').style.width = `${pct}%`;
+    $('updateStatus').textContent = `Downloading ${updateInfo?.version || 'the update'}… ${p.total ? `${pct}%` : ''}`;
+  } else if (p.step === 'install') { $('updateFill').style.width = '100%'; $('updateStatus').textContent = 'Checking and installing…'; }
+});
+initUpdates();
+
 // ---------- reference ----------
 function refSection(title, items) {
   const wrap = el('div', 'ref-section');

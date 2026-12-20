@@ -17,7 +17,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   fs.writeFileSync(cfgPath, JSON.stringify({ baseUrl: `http://127.0.0.1:${mock.port}`, apiKey: 'testkey', sshHost: process.env.HERMES_SSH_HOST || '', sshUser: process.env.HERMES_SSH_USER || 'hermes' }));
   const electron = require('electron');
   const app = spawn(electron, ['.', '--remote-debugging-port=9339'], {
-    cwd: path.join(__dirname, '..'), env: { ...process.env, PXD_HERMES_TEST_CFG: cfgPath }, stdio: 'ignore',
+    cwd: path.join(__dirname, '..'), env: { ...process.env, PXD_HERMES_TEST_CFG: cfgPath, PXD_HERMES_UPDATE_API: `http://127.0.0.1:${mock.port}` }, stdio: 'ignore',
   });
   let ws; let id = 0; const pending = new Map();
   const cdp = (method, params = {}) => new Promise((ok, bad) => {
@@ -204,6 +204,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('every few hours', await js("jobSummary.textContent") === 'Every 6 hours, on the hour.');
     await setv('jobRepeat', 'daily');
     await shot('desktop-jobs.png');
+    // Updates: the automatic check (8 s after start) finds the mock's newer release.
+    await waitFor("!document.getElementById('updateNote').hidden", 'update notice');
+    check('sidebar shows the available update', await js("updateNote.textContent") === 'Update to 9.9.9');
+    await js("updateNote.click()");
+    await sleep(300);
+    check('notice opens the Updates settings', await js("document.querySelector('#settings').classList.contains('active') || getComputedStyle(document.querySelector('#settings')).display !== 'none'"));
+    check('update details and notes shown', await js("updateStatus.textContent.startsWith('Version 9.9.9 is available. You have 0.2.0.') && updateNotes.textContent === 'Mock release notes' && !updateNotes.hidden"));
+    check('no in-place install where it cannot (test run): release page instead', await js("updateInstallBtn.hidden && !updatePageBtn.hidden"));
+    check('version shown', await js("appVersion.textContent") === '0.2.0');
+    await shot('desktop-update.png');
     await js("document.querySelector('[data-tab=reference]').click()");
     await waitFor("document.querySelectorAll('.ref-item').length > 5", 'reference');
     check('reference lists skills', await js("[...document.querySelectorAll('.ref-item b')].some(b=>b.textContent==='github')"));
