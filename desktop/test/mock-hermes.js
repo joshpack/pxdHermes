@@ -31,6 +31,7 @@ function start(port = 0, key = 'testkey') {
       return send(200, { object: 'list', data: [...sessions.values()].filter((x) => (x.source === 'subagent') === wantSubs) });
     }
     if (p === '/api/sessions' && req.method === 'POST') {
+      if (lastRun.createDelay) await new Promise((resolve) => setTimeout(resolve, lastRun.createDelay));
       const id = `api_${sessions.size + 1}`; const s = { id, title: json.title || null, message_count: 0 };
       sessions.set(id, s); msgs.set(id, []); return send(201, { object: 'hermes.session', session: s });
     }

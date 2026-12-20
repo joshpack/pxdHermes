@@ -222,13 +222,35 @@ let savedAccent;
 try { savedAccent = localStorage.getItem(ACCENT_KEY); } catch { /* use the default */ }
 applyAccent(savedAccent);
 
+const CHAT_WALLPAPER_KEY = 'pxdh.chatWallpaper.';
+const RANDOM_BACKGROUNDS = BACKGROUNDS.filter((b) => b.file);
+let draftWallpaper = null;
+let openChatWallpaper = null;
+
+function chatWallpaper(id) {
+  try {
+    const saved = localStorage.getItem(CHAT_WALLPAPER_KEY + id);
+    return RANDOM_BACKGROUNDS.some((b) => b.id === saved) ? saved : null;
+  } catch { return null; }
+}
+
+function effectiveBackground() {
+  return (cfg.bgRandom === true && (current ? openChatWallpaper : draftWallpaper)) || cfg.bg;
+}
+
+function randomBackground(previous) {
+  const choices = RANDOM_BACKGROUNDS.filter((b) => b.id !== previous);
+  return choices[Math.floor(Math.random() * choices.length)].id;
+}
+
 async function applyBackground() {
   const layer = $('bgLayer');
-  const b = BACKGROUNDS.find((x) => x.id === cfg.bg);
+  const id = effectiveBackground();
+  const b = BACKGROUNDS.find((x) => x.id === id);
   let url = null;
-  if (cfg.bg === 'custom') {
+  if (id === 'custom') {
     url = await H.customBg();
-    if (cfg.bg !== 'custom') return;
+    if (effectiveBackground() !== id) return;
   } else if (b?.file && !b.animated) url = b.file;
   layer.dataset.scene = b?.animated ? b.id : '';
   layer.classList.toggle('still', cfg.bgMotion === false);
@@ -267,6 +289,11 @@ async function saveAppearance(patch) {
 }
 
 $('bgMotion').addEventListener('change', () => saveAppearance({ bgMotion: $('bgMotion').checked }));
+$('bgRandom').addEventListener('change', () => {
+  const enabled = $('bgRandom').checked;
+  if (!current) draftWallpaper = enabled ? randomBackground(effectiveBackground()) : null;
+  void saveAppearance({ bgRandom: enabled });
+});
 
 function applyChatPrefs() {
   document.documentElement.style.setProperty('--chat-size', `${cfg.fontSize ?? 15}px`);
@@ -354,9 +381,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 function newChat() {
-  if (activeRun) return;
+  if (activeRun || sending) return;
   sessionLoadRevision += 1;
+  draftWallpaper = cfg.bgRandom === true ? randomBackground(effectiveBackground()) : null;
   current = null; currentSource = null; $('roNote').hidden = true; rememberChat(null);
+  void applyBackground();
   renderHandoffs();
   $('convTitle').textContent = 'New chat';
   $('messages').replaceChildren(); setWelcome();
@@ -405,6 +434,9 @@ async function openSession(id, title, source) {
   rememberChat({ id, title: title || id, source: source || null, runId: lastChat()?.id === id ? lastChat().runId || null : null });
   const sessionModel = sessionModels[id] || '';
   current = id; currentSource = source || null;
+  openChatWallpaper = chatWallpaper(id);
+  draftWallpaper = null;
+  void applyBackground();
   renderHandoffs();
   void pollSubagents();
   $('roNote').hidden = !readOnly(currentSource);
@@ -1328,8 +1360,20 @@ $('composer').onsubmit = async (e) => {
   sending = true;
   const thinking = makeStatus();
   try {
-    if (current && readOnly(currentSource)) { current = null; currentSource = null; $('roNote').hidden = true; $('messages').replaceChildren(); renderHandoffs(); }
-    if (!current) { const s = await H.call('createSession'); current = s.id; $('convTitle').textContent = text.slice(0, 60); rememberChat({ id: s.id, title: text.slice(0, 60), source: null, runId: null }); }
+    if (current && readOnly(currentSource)) { current = null; currentSource = null; draftWallpaper = null; $('roNote').hidden = true; $('messages').replaceChildren(); renderHandoffs(); }
+    if (!current) {
+      const s = await H.call('createSession');
+      const wallpaper = cfg.bgRandom === true ? draftWallpaper || randomBackground(effectiveBackground()) : null;
+      current = s.id;
+      openChatWallpaper = wallpaper;
+      draftWallpaper = null;
+      if (wallpaper) {
+        try { localStorage.setItem(CHAT_WALLPAPER_KEY + s.id, wallpaper); } catch { /* keep it visible for this visit */ }
+      }
+      void applyBackground();
+      $('convTitle').textContent = text.slice(0, 60);
+      rememberChat({ id: s.id, title: text.slice(0, 60), source: null, runId: null });
+    }
     addMsg('user', text);
     $('messages').append(thinking); scroll();
     input.value = ''; input.style.height = 'auto';
@@ -2152,6 +2196,7 @@ async function loadSettings() {
   $('fontSize').value = cfg.fontSize ?? 15; $('fontSizeVal').textContent = `${$('fontSize').value}px`;
   $('showTimes').checked = !!cfg.showTimes; applyChatPrefs();
   $('bgMotion').checked = cfg.bgMotion !== false;
+  $('bgRandom').checked = cfg.bgRandom === true;
   $('bgOpacity').value = cfg.bgOpacity ?? 55; $('bgOpacityVal').textContent = `${$('bgOpacity').value}%`;
   $('glass').value = cfg.glass ?? 82; $('glassVal').textContent = `${$('glass').value}%`;
   await applyBackground(); buildBgGrid();
@@ -2169,6 +2214,10 @@ $('cfgForm').onsubmit = async (e) => {
 
 (async () => {
   await loadSettings();
+  if (cfg.bgRandom === true && !lastChat() && !current && !draftWallpaper) {
+    draftWallpaper = randomBackground(effectiveBackground());
+    void applyBackground();
+  }
   setWelcome();
   if (await checkConn()) { loadSessions(); loadModels(); reopenLastChat(); } else showTab('settings');
 })();
