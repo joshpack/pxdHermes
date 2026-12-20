@@ -298,6 +298,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await sleep(300);
     await js("document.getElementById('input').value = 'subagent will fail'; document.getElementById('composer').requestSubmit()");
     await waitFor("!!document.querySelector('#messages .subagent') && document.getElementById('sendBtn').hidden === false", 'background subagent card');
+    check('native run stream switches the ring to the serving plan', await js("document.getElementById('modelLabel').textContent === 'GPT-6.2 Sol' && document.getElementById('usageRing').title.startsWith('Goat:')"));
     check('background subagent keeps running after the reply ends', await js("!!document.querySelector('#messages .subagent .spin')"));
     await waitFor("!!document.querySelector('#messages .subagent .act-err')", 'subagent marked failed');
     check('failed subagent card says it failed', await js("(() => { const c=document.querySelector('#messages .subagent'); return c.querySelector('.act-err').textContent === '✕' && c.querySelector('.sub-foot').textContent.startsWith('Failed: it stopped before finishing'); })()"));
@@ -307,8 +308,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await shot('desktop-subagent-failed.png');
     await js("chooseModel({ provider: 'commandcode-anthropic', model: 'claude-sonnet-5-5' })");
     check('Claude ids read as versions', await js("document.getElementById('modelLabel').textContent") === 'Claude Sonnet 5.5');
-    // Since 0.2.4 both plans show whatever model is picked: ChatGPT Plus percentages and Goat's limit state.
-    check('usage ring keeps showing ChatGPT Plus while a CommandCode model is picked', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('red') && r.title.includes('ChatGPT Plus Weekly: 85% used') && r.title.includes('Goat: status unknown'); })()"));
+    // Both plans remain in the menu, but the ring follows the serving plan.
+    check('usage ring does not borrow ChatGPT usage for a CommandCode model', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('none') && r.title.includes('Goat: status unknown') && !r.title.includes('ChatGPT Plus'); })()"));
     check('Claude on CommandCode offers Reasoning only', await js("!document.getElementById('reasoningMode').closest('[hidden]') && !!document.getElementById('speedMode').closest('[hidden]')") || await js("document.getElementById('speedMode').disabled || document.getElementById('speedMode').closest('label,div').hidden"));
     check('no page errors', errors.length === 0);
     if (errors.length) results.push(...errors);

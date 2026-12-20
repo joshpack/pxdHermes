@@ -10,11 +10,13 @@ const w = dom.window;
 const inH = (h) => new Date(Date.now() + h * 3600e3).toISOString();
 const OPTIONS = { provider: 'commandcode-anthropic', model: 'claude-sonnet-5-5', providers: [
   { slug: 'commandcode-anthropic', name: 'CommandCode', models: ['claude-sonnet-5-5'], usage: null },
-  { slug: 'openai-codex', name: 'OpenAI Codex', models: ['gpt-6.2-sol'], usage: { windows: [
+  { slug: 'openai-codex', name: 'OpenAI Codex', authenticated: true, models: ['gpt-6.2-sol'], usage: { windows: [
     { label: 'Session', used_percent: 20, resets_at: inH(1) }, { label: 'Weekly', used_percent: 85, resets_at: inH(100) }] } }] };
 let goat = { state: 'limited', resets_at: inH(2) };
 const calls = [];
 let runStatus = 'running';
+let onEvent;
+let nextRun = 10;
 w.localStorage.setItem('pxd.lastChat', JSON.stringify({ id: 'sess_1', title: 'Logos', source: null, runId: 'run_9' }));
 w.hermes = {
   updateStatus: async () => ({ currentVersion: '0.0.0', autoCheck: false }),
@@ -26,11 +28,12 @@ w.hermes = {
     if (name === 'listSessions') return { data: [{ id: 'sess_1', title: 'Logos', message_count: 2 }] };
     if (name === 'messages') return { data: [{ role: 'user', content: 'add logos' }, { role: 'assistant', content: calls.filter((c) => c === 'messages').length > 1 ? 'Done. Release it?' : 'Working on it' }] };
     if (name === 'getRun') return { run_id: a[0], status: runStatus };
+    if (name === 'startRun') return { run_id: `run_${nextRun++}` };
     return {};
   },
   goatLimit: async () => goat,
   connState: async () => ({ status: 'off' }), connStart: async () => {}, connStop: async () => {},
-  hostedList: async () => [], conn: async () => ({}), customBg: async () => null, copy: () => {}, onRunEvent: () => {}, stream: async () => true,
+  hostedList: async () => [], conn: async () => ({}), customBg: async () => null, copy: () => {}, onRunEvent: (fn) => { onEvent = fn; }, stream: async () => true,
 };
 w.marked = { parse: (s) => s, setOptions() {}, use() {} }; w.hljs = { highlightElement() {}, highlight: (s) => ({ value: s }), getLanguage: () => null }; w.DOMPurify = { sanitize: (s) => s };
 w.confirm = () => true; w.alert = () => {};
@@ -38,10 +41,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${l}`);
 (async () => {
   const errs = []; w.addEventListener('error', (e) => errs.push(e.message));
+  let refreshGoat, pickModel;
   try {
     const logos = path.join(src, 'logos.js');
     if (fs.existsSync(logos)) w.eval(fs.readFileSync(logos, 'utf8').replace('"use strict";', '').replace('const LOGOS', 'var LOGOS').replace(/if \(typeof module[^\n]*/, ''));
-    w.eval(fs.readFileSync(path.join(src, 'app.js'), 'utf8'));
+    [refreshGoat, pickModel] = w.eval(`${fs.readFileSync(path.join(src, 'app.js'), 'utf8')}\n;[loadGoatLimit, chooseModel]`);
   } catch (e) { errs.push(e.message); }
   await sleep(400);
   const d = w.document;
@@ -51,15 +55,22 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
   check('ChatGPT Plus shows 5h 20%', /5h\s*20%/.test(rows[0]?.textContent.replace(/\s+/g, ' ') || '') || rows[0]?.textContent.includes('20%'));
   check('ChatGPT Plus shows Week 85%', rows[0]?.textContent.includes('85%'));
   check('Goat row says limit reached', /5-hour limit reached/.test(rows[1]?.textContent || ''));
-  check('ring is full when Goat is limited', d.getElementById('usageRing').classList.contains('full'));
-  check('ring tooltip names both plans', /ChatGPT Plus/.test(d.getElementById('usageRing').title) && /Goat/.test(d.getElementById('usageRing').title));
+  const ring = d.getElementById('usageRing');
+  check('ring uses estimated ChatGPT Plus when Goat is limited', ring.getAttribute('aria-label') === 'Likely fallback: ChatGPT Plus usage 85%' && ring.querySelector('.ring-fill').getAttribute('stroke-dasharray') === '85 100');
+  check('ring tooltip shows only the displayed plan', /ChatGPT Plus/.test(ring.title) && !/Goat/.test(ring.title));
   const warn = d.getElementById('usageWarn');
-  check('banner explains Goat fallback', !warn.hidden && /Goat has reached its 5-hour limit, so Hermes is using ChatGPT Plus until/.test(warn.textContent));
+  check('banner reports the Goat limit separately', !warn.hidden && /Goat has reached its 5-hour limit/.test(warn.textContent));
   check('banner also warns about weekly 85%', /85% of your weekly limit on ChatGPT Plus/.test(warn.textContent));
-  goat = { state: 'ok', resets_at: null };
-  d.getElementById('modelBtn').click(); await sleep(300);
+  OPTIONS.providers[1].authenticated = false;
+  await refreshGoat();
+  check('limited Goat without ChatGPT announces status, not percent', ring.classList.contains('full') && /5-hour limit reached/.test(ring.getAttribute('aria-label')) && !/%/.test(ring.getAttribute('aria-label')));
+  OPTIONS.providers[1].authenticated = true;
+  goat = { state: 'limited', resets_at: new Date(Date.now() + 120).toISOString() };
+  await refreshGoat();
+  check('Goat is still limited before reset', ring.title.includes('Likely fallback'));
+  await sleep(180);
   check('Goat OK after reset', /OK, not at its limit/.test(d.querySelectorAll('#usage .plan-row')[1]?.textContent || ''));
-  check('ring follows ChatGPT weekly (red)', d.getElementById('usageRing').classList.contains('red'));
+  check('ring returns to Goat when the fallback estimate expires', ring.classList.contains('none') && ring.title.includes('Goat: OK'));
   // reopen last chat
   check('last chat reopened', d.getElementById('convTitle').textContent === 'Logos' && /Working on it/.test(d.getElementById('messages').textContent));
   check('shows Hermes still working', /Hermes is still working/.test(d.getElementById('messages').textContent));
@@ -67,6 +78,27 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
   await sleep(3600);
   check('reloads chat when the run ends', /Done\. Release it\?/.test(d.getElementById('messages').textContent) && !/still working/.test(d.getElementById('messages').textContent));
   check('forgets the finished run', JSON.parse(w.localStorage.getItem('pxd.lastChat')).runId === null);
+  const complete = async (provider, runId) => {
+    d.getElementById('input').value = 'test routing';
+    d.getElementById('composer').requestSubmit();
+    await sleep(20);
+    onEvent(runId, { event: 'run.completed', output: 'Done', runtime: { provider } });
+  };
+  await complete('openai-codex', 'run_10');
+  check('served ChatGPT wins even if the Goat log has not updated', ring.getAttribute('aria-label') === 'ChatGPT Plus usage 85%');
+  await complete('openrouter', 'run_11');
+  check('unmetered fallback does not borrow either plan', ring.classList.contains('none') && ring.title.includes('openrouter') && !/Goat|ChatGPT/.test(ring.title));
+  await complete(undefined, 'run_12');
+  check('missing runtime falls back to the selection, not the prior reply', ring.classList.contains('none') && ring.title.includes('Goat: OK'));
+  await complete('commandcode-anthropic', 'run_13');
+  check('a reply served by Goat switches the ring back', ring.classList.contains('none') && ring.title.includes('Goat: OK'));
+  d.getElementById('input').value = 'test stale routing';
+  d.getElementById('composer').requestSubmit();
+  await sleep(20);
+  pickModel({ provider: 'openai-codex', model: 'gpt-6.2-sol' });
+  pickModel(null);
+  onEvent('run_14', { event: 'run.completed', output: 'Done', runtime: { provider: 'openai-codex' } });
+  check('completion cannot overwrite a selection changed away and back', ring.classList.contains('none') && ring.title.includes('Goat: OK'));
   check('parseGoat rejects junk', Connections.parseGoat('nope') === null && Connections.parseGoat('{"state":"weird"}') === null);
   check('parseGoat drops reset time when OK', Connections.parseGoat('{"state":"ok","resets_at":"2026-01-01T00:00:00Z"}').resets_at === null);
   check('no script errors', !errs.length);

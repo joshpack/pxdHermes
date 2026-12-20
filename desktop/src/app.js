@@ -958,59 +958,79 @@ function resetText(iso) {
   return `resets ${t.toLocaleDateString([], { weekday: 'short' })} ${t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
 }
 function usageLevel(p) { return p >= 100 ? 'full' : p >= USAGE_WARN ? 'red' : p >= 50 ? 'yellow' : 'green'; }
-// Both of Josh's plans are shown whatever model is picked: ChatGPT Plus (5-hour and weekly %, from Hermes)
-// and Goat (CommandCode has no usage API, so only "OK" or "limited until …", from the server's log).
+// The menu shows both plans; the composer ring shows only the serving provider's plan.
 let goatLimit = null; // { state: 'ok' | 'limited', resets_at } or null when unknown
+let goatResetTimer;
+let usageRoute = null; // provider from the latest completed run for this selection
+let usageSelectionRevision = 0;
 async function loadGoatLimit() {
   try { goatLimit = H.goatLimit ? await H.goatLimit() : null; } catch { goatLimit = null; }
+  clearTimeout(goatResetTimer);
+  const untilReset = Date.parse(goatLimit?.resets_at) - Date.now();
+  if (goatLimit?.state === 'limited' && untilReset > 0 && untilReset <= 0x7fffffff) {
+    goatResetTimer = setTimeout(renderUsage, untilReset);
+  }
   renderUsage();
 }
 const pctOf = (w) => Math.max(0, Math.min(100, Math.round(w.used_percent)));
 const winLabel = (w) => (/session/i.test(w.label) ? '5h' : /week/i.test(w.label) ? 'Week' : w.label);
-function clockAt(iso) { return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+const isGoatProvider = (provider) => provider === 'commandcode' || provider === 'commandcode-anthropic';
+function usageSelection() {
+  return JSON.stringify([cfg.model?.provider || '', cfg.model?.model || '']);
+}
 function planRows() {
   const provs = modelOptions?.providers || [];
   const rows = [];
   const codex = provs.find((p) => p.slug === 'openai-codex');
   const cw = (codex?.usage?.windows || []).filter((w) => typeof w.used_percent === 'number' && w.resets_at);
-  if (codex) rows.push({ name: 'ChatGPT Plus', windows: cw });
+  if (codex) rows.push({ plan: 'openai-codex', name: 'ChatGPT Plus', windows: cw });
   const goatLive = goatLimit?.state === 'limited' && goatLimit.resets_at && Date.parse(goatLimit.resets_at) > Date.now();
-  if (goatLimit || provs.some((p) => /^commandcode/.test(p.slug))) rows.push({ name: 'Goat', goat: goatLimit ? (goatLive ? 'limited' : 'ok') : 'unknown', resets_at: goatLive ? goatLimit.resets_at : null });
+  if (goatLimit || provs.some((p) => isGoatProvider(p.slug))) rows.push({ plan: 'commandcode', name: 'Goat', goat: goatLimit ? (goatLive ? 'limited' : 'ok') : 'unknown', resets_at: goatLive ? goatLimit.resets_at : null });
   return rows;
 }
 function renderUsage() {
   const box = $('usage'); const warn = $('usageWarn'); const ring = $('usageRing');
   const rows = planRows();
+  const selected = cfg.model?.provider || modelOptions?.provider;
+  const served = usageRoute;
+  // Before Hermes reports the route, an exhausted Goat plan can suggest ChatGPT
+  // as a fallback. Label that as an estimate, not a confirmed route.
+  const estimated = !served && isGoatProvider(selected) && rows.some((r) => r.goat === 'limited')
+    && modelOptions?.providers?.some((p) => p.slug === 'openai-codex' && p.authenticated);
+  const provider = served || (estimated ? 'openai-codex' : selected);
+  const plan = isGoatProvider(provider) ? 'commandcode' : provider;
+  const planName = rows.find((r) => r.plan === plan)?.name || PROVIDER_NAMES[provider] || provider;
   box.replaceChildren();
   box.hidden = !rows.length;
   const tips = []; const lines = []; let top = -1;
   for (const r of rows) {
+    const shown = r.plan === plan;
     const row = el('div', 'plan-row');
     row.append(el('span', 'plan-name', r.name));
     if (r.windows) {
-      if (!r.windows.length) { row.append(el('span', 'plan-note', 'no usage reported yet')); lines.push(`${r.name}: no usage reported yet`); }
+      if (!r.windows.length) { row.append(el('span', 'plan-note', 'no usage reported yet')); if (shown) lines.push(`${r.name}: no usage reported yet`); }
       for (const w of r.windows) {
-        const pct = pctOf(w); top = Math.max(top, pct);
+        const pct = pctOf(w); if (shown) top = Math.max(top, pct);
         const item = el('div', `usage-item ${usageLevel(pct)}`);
         const bar = el('span', 'usage-bar'); const fill = el('span', 'usage-fill'); fill.style.width = `${pct}%`; bar.append(fill);
         item.append(el('span', 'usage-lbl', winLabel(w)), bar, el('span', 'usage-pct', `${pct}%`));
         item.title = `${r.name} · ${w.label}: ${pct}% used, ${resetText(w.resets_at)}`;
-        row.append(item); lines.push(`${r.name} ${w.label}: ${pct}% used, ${resetText(w.resets_at)}`);
+        row.append(item); if (shown) lines.push(`${r.name} ${w.label}: ${pct}% used, ${resetText(w.resets_at)}`);
         if (pct >= USAGE_WARN) tips.push({ pct, text: `${pct >= 100 ? 'You have reached' : `You've used ${pct}% of`} your ${w.label.toLowerCase()} limit on ${r.name}. It ${resetText(w.resets_at)}.` });
       }
     } else {
       const txt = r.goat === 'limited' ? `5-hour limit reached · ${resetText(r.resets_at)}` : r.goat === 'ok' ? 'OK, not at its limit' : 'status unknown';
       const chip = el('span', `plan-chip ${r.goat === 'limited' ? 'full' : r.goat === 'ok' ? 'green' : 'none'}`, txt);
       chip.title = 'CommandCode does not report usage percentages, only when its 5-hour limit is hit.';
-      row.append(chip); lines.push(`Goat: ${txt}`);
+      row.append(chip); if (shown) lines.push(`Goat: ${txt}`);
       if (r.goat === 'limited') {
-        top = 100;
-        tips.push({ pct: 100, text: `Goat has reached its 5-hour limit, so Hermes is using ChatGPT Plus until ${clockAt(r.resets_at)}.` });
+        if (shown) top = 100;
+        tips.push({ pct: 100, text: `Goat has reached its 5-hour limit (${resetText(r.resets_at)}).` });
       }
     }
     box.append(row);
   }
-  ring.hidden = !rows.length;
+  ring.hidden = !provider && !rows.length;
   if (top < 0) {
     ring.className = 'usage-ring none';
     ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', '0 100');
@@ -1018,8 +1038,11 @@ function renderUsage() {
     ring.className = `usage-ring ${usageLevel(top)}`;
     ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', `${top} 100`);
   }
+  if (!lines.length) lines.push(planName ? `${planName}: no plan usage reported` : 'Plan usage unavailable');
+  if (estimated) lines.push('Likely fallback; not yet confirmed by Hermes.');
   ring.title = lines.join('\n');
-  ring.setAttribute('aria-label', top < 0 ? 'Plan limits' : `Plan usage ${top}%`);
+  const accessibleUsage = top < 0 || plan === 'commandcode' ? lines[0] : `${planName} usage ${top}%`;
+  ring.setAttribute('aria-label', estimated ? `Likely fallback: ${accessibleUsage}` : accessibleUsage);
   tips.sort((a, b) => b.pct - a.pct);
   warn.hidden = !tips.length;
   warn.className = `usage-warn${tips[0]?.pct >= 100 ? ' full' : ''}`;
@@ -1061,7 +1084,9 @@ function renderModelMenu() {
 }
 
 function chooseModel(m) {
+  const previous = usageSelection();
   cfg.model = m; H.setCfg({ model: m });
+  if (usageSelection() !== previous) { usageSelectionRevision++; usageRoute = null; }
   $('modelLabel').textContent = modelLabel(); renderUsage(); renderModeControls();
   if (!$('modelMenu').hidden) renderModelMenu(); // stays open so Reasoning and Speed can be set next
 }
@@ -1107,9 +1132,10 @@ $('composer').onsubmit = async (e) => {
     $('messages').append(thinking); scroll();
     input.value = ''; input.style.height = 'auto';
     const sessionId = current;
+    const selectionRevision = usageSelectionRevision;
     const run = await H.call('startRun', sessionId, text, cfg.model || null, runModelOptions(), RUN_INSTRUCTIONS);
     rememberChat({ id: sessionId, runId: run.run_id });
-    activeRun = { runId: run.run_id, sessionId, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
+    activeRun = { runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
     sending = false;
     setBusy(true);
     await H.stream(run.run_id);
@@ -1135,6 +1161,10 @@ function finishRun() {
 H.onRunEvent((runId, ev) => {
   const r = activeRun;
   if (!r || r.runId !== runId) return;
+  if (ev.event === 'run.completed' && r.selectionRevision === usageSelectionRevision) {
+    usageRoute = typeof ev.runtime?.provider === 'string' ? ev.runtime.provider.trim() || null : null;
+    renderUsage();
+  }
   if (ev.event === 'subagent.start') { if (ev.child_session_id && ev.goal) subGoals.set(ev.child_session_id, shortDetail(ev.goal)); setTimeout(pollSubagents, 300); }
   if (ev.event === 'subagent.complete') setTimeout(pollSubagents, 300);
   if ((ev.event === 'tool.started' || ev.event === 'tool.completed') && ev.tool === 'delegate_task') setTimeout(pollSubagents, 300);
