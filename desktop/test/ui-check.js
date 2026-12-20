@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const { start } = require('./mock-hermes');
 
+const PKG_VERSION = require('../package.json').version;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
@@ -210,9 +211,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("updateNote.click()");
     await sleep(300);
     check('notice opens the Updates settings', await js("document.querySelector('#settings').classList.contains('active') || getComputedStyle(document.querySelector('#settings')).display !== 'none'"));
-    check('update details and notes shown', await js("updateStatus.textContent.startsWith('Version 9.9.9 is available. You have 0.2.0.') && updateNotes.textContent === 'Mock release notes' && !updateNotes.hidden"));
+    check('update details and notes shown', await js(`updateStatus.textContent.startsWith('Version 9.9.9 is available. You have ${PKG_VERSION}.') && updateNotes.textContent === 'Mock release notes' && !updateNotes.hidden`));
     check('no in-place install where it cannot (test run): release page instead', await js("updateInstallBtn.hidden && !updatePageBtn.hidden"));
-    check('version shown', await js("appVersion.textContent") === '0.2.0');
+    check('version shown', await js("appVersion.textContent") === PKG_VERSION);
     await shot('desktop-update.png');
     await js("document.querySelector('[data-tab=reference]').click()");
     await waitFor("document.querySelectorAll('.ref-item').length > 5", 'reference');
