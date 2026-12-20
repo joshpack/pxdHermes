@@ -159,4 +159,17 @@ class Connections {
   }
 }
 
-module.exports = { Connections };
+// Fills in SSH settings nobody typed: host from the server address, user "hermes", and the app's own
+// key if one exists. Explicit settings always win. Never saved back, so a changed server address follows.
+function withSshDefaults(cfg, exists = require('fs').existsSync, home = require('os').homedir()) {
+  const out = { ...cfg };
+  if (!out.sshHost && out.baseUrl) { try { out.sshHost = new URL(out.baseUrl).hostname; } catch { /* bad URL */ } }
+  if (!out.sshUser) out.sshUser = 'hermes';
+  if (!out.sshKey) {
+    const k = require('path').join(home, '.ssh', 'id_ed25519_pxdhermes');
+    if (exists(k)) out.sshKey = k;
+  }
+  return out;
+}
+
+module.exports = { Connections, withSshDefaults };

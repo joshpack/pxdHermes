@@ -3,7 +3,7 @@ const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } = require('ele
 const fs = require('fs');
 const path = require('path');
 const { api, streamRun } = require('./api');
-const { Connections } = require('./connections');
+const { Connections, withSshDefaults } = require('./connections');
 const updater = require('./updater');
 
 const conns = new Connections();
@@ -79,7 +79,7 @@ app.whenReady().then(() => {
       saveCfg(cfg);
     } finally { fs.rmSync(process.env.PXD_HERMES_IMPORT, { force: true }); }
   }
-  ipcMain.handle('cfg:get', () => ({ ...cfg, secretsNotSaved, apiKey: cfg.apiKey ? '••••' : '', cfClientSecret: cfg.cfClientSecret ? '••••' : '' }));
+  ipcMain.handle('cfg:get', () => ({ ...withSshDefaults(cfg), secretsNotSaved, apiKey: cfg.apiKey ? '••••' : '', cfClientSecret: cfg.cfClientSecret ? '••••' : '' }));
   ipcMain.handle('cfg:set', (_e, next) => {
     for (const k of SECRET_KEYS) if (next[k] === '••••') next[k] = cfg[k];
     cfg = { ...cfg, ...next };
@@ -106,12 +106,12 @@ app.whenReady().then(() => {
     fs.copyFileSync(src, dest);
     return asDataUrl(dest);
   });
-  ipcMain.handle('conn:start', () => conns.start(cfg));
+  ipcMain.handle('conn:start', () => conns.start(withSshDefaults(cfg)));
   ipcMain.handle('conn:stop', () => conns.stop());
   ipcMain.handle('conn:state', () => ({ status: conns.state.status, error: conns.state.error }));
-  ipcMain.handle('hosted:list', () => conns.hostedList(cfg));
-  ipcMain.handle('hosted:connect', (_e, app, alias) => conns.hostedConnect(cfg, app, alias, (url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url).catch(() => {}); }));
-  ipcMain.handle('hosted:disconnect', (_e, app, alias) => conns.hostedDisconnect(cfg, app, alias));
+  ipcMain.handle('hosted:list', () => conns.hostedList(withSshDefaults(cfg)));
+  ipcMain.handle('hosted:connect', (_e, app, alias) => conns.hostedConnect(withSshDefaults(cfg), app, alias, (url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url).catch(() => {}); }));
+  ipcMain.handle('hosted:disconnect', (_e, app, alias) => conns.hostedDisconnect(withSshDefaults(cfg), app, alias));
   ipcMain.handle('conn:call', (_e, method, p, body) => conns.call(method, p, body));
   ipcMain.handle('api', async (_e, name, ...args) => {
     if (!api[name]) throw new Error(`unknown call ${name}`);
