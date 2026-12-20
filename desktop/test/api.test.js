@@ -34,7 +34,7 @@ test('full chat flow against mock Hermes', async () => {
         api.approve(cfg, run.run_id, 'once', ev.request_id || ev.prompt_id);
       }
     });
-    const names = events.filter((e) => e.tool !== 'todo_list').map((e) => e.event);
+    const names = events.filter((e) => e.tool !== 'todo_list' && !e.tool_call_id?.startsWith('review-') && !e.event.startsWith('subagent.')).map((e) => e.event);
     assert.deepStrictEqual(names, ['run.started', 'message.delta', 'message.delta', 'tool.started', 'tool.completed', 'tool.started', 'tool.completed', 'tool.started',
       'tool.completed', 'tool.started', 'approval.request', 'approval.responded', 'tool.completed', 'run.completed']);
     assert.deepStrictEqual(events.filter((e) => e.tool === 'browser_navigate').map((e) => e.event), ['tool.started', 'tool.completed']);

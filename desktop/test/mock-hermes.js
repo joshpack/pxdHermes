@@ -108,6 +108,7 @@ function start(port = 0, key = 'testkey') {
       await todo('p2', ['completed', 'in_progress', 'pending'], true);
       ev('tool.started', { tool: 'delegate_task', preview: 'Check the test logs', tool_call_id: 'c2' });
       const subId = `sub_${runId}`; const t0 = Date.now() / 1000;
+      ev('subagent.start', { subagent_id: `pending_${runId}`, goal: 'Check the test logs', model: 'gpt-6-luna' });
       sessions.set(subId, { id: subId, source: 'subagent', model: 'gpt-6-luna', parent_session_id: r.session_id, started_at: t0, last_active: t0, ended_at: null,
         title: 'Subagent: CONTEXT: #1', preview: 'CONTEXT:\nWork in the repo.\n\nTASK:\nCheck the test logs', tool_call_count: 0, message_count: 2 });
       msgs.set(subId, [{ role: 'user', content: 'CONTEXT:\nWork in the repo.\n\nTASK:\nCheck the test logs' },
@@ -118,6 +119,14 @@ function start(port = 0, key = 'testkey') {
       lastRun.subagentLive = false;
       ev('tool.completed', { tool: 'delegate_task', duration: 1.5, error: false, preview: 'Logs are clean.', tool_call_id: 'c2' });
       await todo('p3', ['completed', 'completed', 'in_progress'], true);
+      for (const [id, label, exit] of [['review-ok', 'review-gpt62', 0], ['review-error', 'review-claude', 1], ['review-truncated', 'review-gpt62', 0]]) {
+        const command = `PXD_AGENT_HANDOFF=${label} review PRIVATE_BRIEF`;
+        ev('tool.started', { tool: 'terminal', preview: command, tool_call_id: id });
+        await wait(id === 'review-ok' ? 1000 : 400);
+        const content = JSON.stringify({ output: id === 'review-truncated' ? 'x'.repeat(600) : 'PRIVATE_OUTPUT', exit_code: exit, error: null });
+        msgs.get(r.session_id)?.push({ role: 'tool', tool_name: 'terminal', tool_call_id: id, content });
+        ev('tool.completed', { tool: 'terminal', preview: id === 'review-ok' ? '' : content.length > 500 ? content.slice(0, 497) + '...' : content, tool_call_id: id });
+      }
       ev('tool.started', { tool: 'terminal', preview: 'rm -rf /tmp/x' });
       await wait(300);
       res.write(': keepalive\n\n');

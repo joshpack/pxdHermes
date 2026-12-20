@@ -131,6 +131,15 @@ label { display: flex; flex-direction: column; gap: 5px; color: var(--dim); font
 #composer { padding: 0 28px 20px; }
 #composer .box { max-width: 780px; margin: 0 auto; background: rgba(var(--panel), calc(var(--glass) + 0.08)); border: 1px solid var(--line2); border-radius: 20px; padding: 12px 12px 8px 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.35); backdrop-filter: blur(20px); }
 #composer .box:focus-within { border-color: var(--accent2); }
+#agentHandoffs { padding: 0 0 6px; margin-bottom: 6px; border-bottom: 1px solid var(--line2); color: var(--dim); font-size: 12px; }
+#handoffRows { list-style: none; padding: 0; margin: 4px 0 0; max-height: 102px; overflow: auto; }
+#handoffRows li { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; }
+.handoff-goal { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.handoff-model, .handoff-state { flex-shrink: 0; }
+.handoff-state { margin-inline-start: auto; }
+#handoffRows [data-state="running"] .handoff-state { color: var(--accent2); }
+#handoffRows [data-state="failed"] .handoff-state { color: var(--danger); }
+#handoffRows [data-state="done"] .handoff-state { color: var(--ok); }
 #composer textarea { border: none; background: transparent; padding: 4px 0; resize: none; max-height: 240px; font-size: 15px; }
 .bar { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .spacer { flex: 1; }
