@@ -59,11 +59,22 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
   check('ring uses estimated ChatGPT Plus when Goat is limited', ring.getAttribute('aria-label') === 'Likely fallback: ChatGPT Plus usage 85%' && ring.querySelector('.ring-fill').getAttribute('stroke-dasharray') === '85 100');
   check('ring tooltip shows only the displayed plan', /ChatGPT Plus/.test(ring.title) && !/Goat/.test(ring.title));
   const warn = d.getElementById('usageWarn');
-  check('banner reports the Goat limit separately', !warn.hidden && /Goat has reached its 5-hour limit/.test(warn.textContent));
+  check('Goat limit does not appear in the banner', !/Goat/.test(warn.textContent));
+  OPTIONS.providers[1].usage.windows[1].used_percent = 20;
+  await refreshGoat();
+  check('Goat limit alone leaves the banner hidden', warn.hidden && warn.textContent === '');
+  OPTIONS.providers[1].usage.windows[1].used_percent = 85;
+  await refreshGoat();
   check('banner also warns about weekly 85%', /85% of your weekly limit on ChatGPT Plus/.test(warn.textContent));
   OPTIONS.providers[1].authenticated = false;
   await refreshGoat();
   check('limited Goat without ChatGPT announces status, not percent', ring.classList.contains('full') && /5-hour limit reached/.test(ring.getAttribute('aria-label')) && !/%/.test(ring.getAttribute('aria-label')));
+  OPTIONS.providers[1].usage.windows[1].used_percent = 20;
+  await refreshGoat();
+  check('Goat remains visible in the menu and ring without showing a banner',
+    /5-hour limit reached/.test(d.querySelectorAll('#usage .plan-row')[1]?.textContent || '') &&
+    ring.classList.contains('full') && warn.hidden);
+  OPTIONS.providers[1].usage.windows[1].used_percent = 85;
   OPTIONS.providers[1].authenticated = true;
   goat = { state: 'limited', resets_at: new Date(Date.now() + 120).toISOString() };
   await refreshGoat();

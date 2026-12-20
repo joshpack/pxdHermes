@@ -1,5 +1,7 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, shell } = require('electron');
+const { installContextMenu } = require('./context-menu');
+
 const fs = require('fs');
 const path = require('path');
 const { api, streamRun } = require('./api');
@@ -72,6 +74,7 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   saveWindowPlacement = trackWindow(win, placementFile, { canPosition });
+  installContextMenu(win, Menu);
   win.loadFile(path.join(__dirname, 'index.html'));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {

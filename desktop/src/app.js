@@ -1023,10 +1023,7 @@ function renderUsage() {
       const chip = el('span', `plan-chip ${r.goat === 'limited' ? 'full' : r.goat === 'ok' ? 'green' : 'none'}`, txt);
       chip.title = 'CommandCode does not report usage percentages, only when its 5-hour limit is hit.';
       row.append(chip); if (shown) lines.push(`Goat: ${txt}`);
-      if (r.goat === 'limited') {
-        if (shown) top = 100;
-        tips.push({ pct: 100, text: `Goat has reached its 5-hour limit (${resetText(r.resets_at)}).` });
-      }
+      if (shown && r.goat === 'limited') top = 100;
     }
     box.append(row);
   }
