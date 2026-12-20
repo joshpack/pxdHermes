@@ -6,23 +6,14 @@ const DEFAULT_SIZE = { width: 1280, height: 840 };
 const MIN_SIZE = { width: 820, height: 500 };
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-function ozoneArguments(args, env = {}) {
+function canPositionWindow(platform, env, args) {
+  if (platform !== 'linux') return true;
   const separator = args.indexOf('--');
-  const end = separator === -1 ? args.length : separator;
-  const switches = args.slice(0, end);
-  const valueOf = (name) => {
-    const pattern = new RegExp(`^--?${name}(?:=(.*))?$`);
-    const match = switches.findLast((value) => pattern.test(value))?.match(pattern);
-    return match && (match[1] || (name === 'ozone-platform' ? 'auto' : ''));
-  };
-  return { ozone: valueOf('ozone-platform') || '', display: valueOf('display') || env.DISPLAY || '',
-    x11Args: [...switches, '--ozone-platform=x11', ...args.slice(end)] };
-}
-
-function windowBackend(platform, env, ozone) {
-  if (platform !== 'linux') return { forceX11: false, canPosition: true };
+  const switches = separator === -1 ? args : args.slice(0, separator);
+  const pattern = /^--?ozone-platform(?:=(.*))?$/;
+  const ozone = switches.findLast((arg) => pattern.test(arg))?.match(pattern)?.[1];
   const wayland = env.XDG_SESSION_TYPE === 'wayland' || !!env.WAYLAND_DISPLAY || !!env.WAYLAND_SOCKET;
-  return { forceX11: !ozone && wayland && !!env.DISPLAY, canPosition: ozone === 'x11' || (!wayland && ozone !== 'wayland') };
+  return ozone === 'x11' || (!wayland && ozone !== 'wayland');
 }
 
 function readPlacement(file) {
@@ -78,4 +69,4 @@ function trackWindow(win, file, { canPosition = true, delay = 150 } = {}) {
   return flush;
 }
 
-module.exports = { DEFAULT_SIZE, MIN_SIZE, restoreWindow, trackWindow, windowBackend, ozoneArguments };
+module.exports = { DEFAULT_SIZE, MIN_SIZE, restoreWindow, trackWindow, canPositionWindow };

@@ -61,19 +61,6 @@ test('saved bounds fit even when the display is smaller than the usual minimum',
     { x: 0, y: 24, width: 800, height: 450 });
 });
 
-test('the last Ozone switch before the argument separator wins', () => {
-  const { ozoneArguments } = placement();
-  assert.deepEqual(ozoneArguments(['app', '--ozone-platform=x11', '-ozone-platform=wayland', '-display=:9', '--', '--ozone-platform=x11']), {
-    ozone: 'wayland', display: ':9', x11Args: ['app', '--ozone-platform=x11', '-ozone-platform=wayland', '-display=:9', '--ozone-platform=x11', '--', '--ozone-platform=x11'],
-  });
-});
-
-test('an explicit display overrides the environment and an empty switch does not', () => {
-  const { ozoneArguments } = placement();
-  assert.equal(ozoneArguments(['--display=:9'], {}).display, ':9');
-  assert.equal(ozoneArguments(['--display='], { DISPLAY: ':0' }).display, ':0');
-});
-
 test('missing, corrupt and implausible state falls back to defaults', (t) => {
   const file = profile(t);
   const { restoreWindow, DEFAULT_SIZE } = placement();
@@ -96,13 +83,14 @@ test('native Wayland uses size without reading or overwriting saved global coord
   assert.deepEqual(restoreWindow(file, [primary, left]), { ...normal, width: 1100, height: 700 });
 });
 
-test('choose XWayland only when available and no explicit backend was chosen', () => {
-  const { windowBackend } = placement();
-  const env = { XDG_SESSION_TYPE: 'wayland', DISPLAY: ':0' };
-  assert.deepEqual(windowBackend('linux', env, ''), { forceX11: true, canPosition: false });
-  assert.deepEqual(windowBackend('linux', { WAYLAND_DISPLAY: 'wayland-0' }, ''), { forceX11: false, canPosition: false });
-  assert.deepEqual(windowBackend('linux', env, 'wayland'), { forceX11: false, canPosition: false });
-  assert.deepEqual(windowBackend('linux', env, 'x11'), { forceX11: false, canPosition: true });
-  assert.deepEqual(windowBackend('linux', { XDG_SESSION_TYPE: 'wayland' }, ''), { forceX11: false, canPosition: false });
-  assert.deepEqual(windowBackend('win32', env, ''), { forceX11: false, canPosition: true });
+test('position only on platforms and backends that support it', () => {
+  const { canPositionWindow } = placement();
+  const wayland = { XDG_SESSION_TYPE: 'wayland', DISPLAY: ':0' };
+  assert.equal(canPositionWindow('linux', wayland, []), false);
+  assert.equal(canPositionWindow('linux', { WAYLAND_DISPLAY: 'wayland-0' }, []), false);
+  assert.equal(canPositionWindow('linux', {}, []), true);
+  assert.equal(canPositionWindow('linux', wayland, ['--ozone-platform=wayland', '-ozone-platform=x11']), true);
+  assert.equal(canPositionWindow('linux', wayland, ['--', '--ozone-platform=x11']), false);
+  assert.equal(canPositionWindow('linux', {}, ['-ozone-platform=wayland']), false);
+  assert.equal(canPositionWindow('win32', wayland, []), true);
 });

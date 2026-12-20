@@ -1,17 +1,14 @@
 'use strict';
 const { app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell } = require('electron');
-const { spawnSync } = require('node:child_process');
 const fs = require('fs');
 const path = require('path');
 const { api, streamRun } = require('./api');
 const { Connections, withSshDefaults } = require('./connections');
 const updater = require('./updater');
-const { MIN_SIZE, restoreWindow, trackWindow, windowBackend, ozoneArguments } = require('./window-placement');
+const { MIN_SIZE, restoreWindow, trackWindow, canPositionWindow } = require('./window-placement');
 
-// Native Wayland does not let clients restore global window coordinates. Use
-// XWayland when present, unless the user explicitly selected another backend.
-const { ozone, display, x11Args } = ozoneArguments(process.argv.slice(1), process.env);
-const { forceX11, canPosition } = windowBackend(process.platform, { ...process.env, DISPLAY: display }, ozone);
+// Native Wayland leaves global window positioning to the compositor.
+const canPosition = canPositionWindow(process.platform, process.env, process.argv.slice(1));
 
 const conns = new Connections();
 // Test runs get a throwaway profile so they never touch the user's settings, storage or caches.
@@ -83,27 +80,7 @@ function createWindow() {
   });
 }
 
-function canOpenX11() {
-  // DISPLAY can be stale or unauthenticated. Stay on Wayland unless an X11
-  // client can actually connect using the same desktop session credentials.
-  for (const [command, args] of [['xdpyinfo', []], ['xset', ['q']]]) {
-    const result = spawnSync(command, args, {
-      env: { ...process.env, DISPLAY: display }, stdio: 'ignore', timeout: 1000,
-    });
-    if (result.status === 0) return true;
-  }
-  return false;
-}
-
 app.whenReady().then(() => {
-  if (forceX11 && canOpenX11()) {
-    // Chromium selects Ozone before the app can append command-line switches.
-    const execPath = app.isPackaged && process.env.APPIMAGE ? process.env.APPIMAGE : process.execPath;
-    if (app.relaunch({ execPath, args: x11Args }) !== false) {
-      app.exit(0);
-      return;
-    }
-  }
   cfg = loadCfg();
   // One-time import of connection settings from a JSON file (deleted after reading).
   if (process.env.PXD_HERMES_IMPORT) {
