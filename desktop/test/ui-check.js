@@ -272,7 +272,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await shot('desktop-subagent-failed.png');
     await js("chooseModel({ provider: 'commandcode-anthropic', model: 'claude-sonnet-5-5' })");
     check('Claude ids read as versions', await js("document.getElementById('modelLabel').textContent") === 'Claude Sonnet 5.5');
-    check('usage ring stays, dashed and explained, for a provider without usage', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('none') && r.title === 'CommandCode · Claude does not report plan usage to Hermes' && document.getElementById('usageWarn').hidden; })()"));
+    // Since 0.2.4 both plans show whatever model is picked: ChatGPT Plus percentages and Goat's limit state.
+    check('usage ring keeps showing ChatGPT Plus while a CommandCode model is picked', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('red') && r.title.includes('ChatGPT Plus Weekly: 85% used') && r.title.includes('Goat: status unknown'); })()"));
     check('Claude on CommandCode offers Reasoning only', await js("!document.getElementById('reasoningMode').closest('[hidden]') && !!document.getElementById('speedMode').closest('[hidden]')") || await js("document.getElementById('speedMode').disabled || document.getElementById('speedMode').closest('label,div').hidden"));
     check('no page errors', errors.length === 0);
     if (errors.length) results.push(...errors);
