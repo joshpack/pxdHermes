@@ -64,13 +64,13 @@ function labelButton(button, label) {
   button.setAttribute('aria-label', label);
 }
 function setSidebar(collapsed) {
-  $('sidebar').hidden = collapsed;
+  $('sidebar').classList.toggle('collapsed', collapsed);
   $('toggleSidebar').setAttribute('aria-expanded', String(!collapsed));
-  labelButton($('toggleSidebar'), collapsed ? 'Show sidebar' : 'Hide sidebar');
+  labelButton($('toggleSidebar'), collapsed ? 'Expand sidebar' : 'Collapse sidebar');
   try { localStorage.setItem(SIDEBAR_KEY, String(collapsed)); } catch { /* storage is optional */ }
 }
 try { setSidebar(localStorage.getItem(SIDEBAR_KEY) === 'true'); } catch { /* default visible */ }
-$('toggleSidebar').onclick = () => setSidebar(!$('sidebar').hidden);
+$('toggleSidebar').onclick = () => setSidebar(!$('sidebar').classList.contains('collapsed'));
 $('toolbarNewChat').onclick = newChat;
 
 function setWindowMaximized(maximized) {

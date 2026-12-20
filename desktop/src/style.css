@@ -49,7 +49,7 @@ body { flex-direction: column; }
 #appToolbar button[aria-expanded="true"]:not(#toggleSidebar) { background: rgba(var(--accent-rgb), .15); color: var(--text); }
 .tool-live { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent2); }
 #workspace { position: relative; display: flex; min-height: 0; flex: 1; }
-#sidebar[hidden], #toolActivity[hidden] { display: none; }
+#toolActivity[hidden] { display: none; }
 #toolActivity { position: absolute; inset: 8px 8px auto auto; z-index: 8; width: min(360px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto; padding: 12px; border: 1px solid var(--line2); border-radius: 12px; background: rgb(var(--panel)); box-shadow: 0 8px 24px #0005; }
 .tool-activity-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #toolActivityList { list-style: none; margin: 6px 0 0; padding: 0; }
@@ -63,12 +63,17 @@ body { flex-direction: column; }
 .logo { color: var(--accent); font-size: 20px; }
 .new-chat { display: flex; align-items: center; gap: 8px; margin: 0 2px 8px; padding: 9px 12px; border-radius: 12px; background: rgba(var(--accent-rgb), .14); border-color: rgba(var(--accent-rgb), .35); color: var(--accent2); font-weight: 600; }
 .new-chat:hover { background: rgba(var(--accent-rgb), .24); }
-.new-chat span { font-size: 16px; }
+.new-chat .ic { font-size: 16px; }
 nav { display: flex; flex-direction: column; gap: 2px; }
 .tab { text-align: left; border: none; background: none; padding: 8px 12px; color: var(--dim); display: flex; gap: 10px; align-items: center; }
 .tab .ic { width: 18px; text-align: center; filter: grayscale(1); opacity: .8; }
 .tab:hover { color: var(--text); }
 .tab.active { background: rgba(var(--accent-rgb), .15); color: var(--text); box-shadow: inset 2px 0 var(--accent2); }
+#sidebar.collapsed { width: 56px; padding: 10px 6px; }
+#sidebar.collapsed > :not(nav):not(.new-chat), #sidebar.collapsed .sidebar-label { display: none; }
+#sidebar.collapsed .tab, #sidebar.collapsed .new-chat { justify-content: center; min-height: 36px; padding: 5px 0; }
+#sidebar.collapsed .new-chat { margin-inline: 0; }
+#sidebar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .section-label { color: var(--faint); font-size: 12px; padding: 16px 12px 4px; }
 #sessionList { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
 #sessionList li { padding: 7px 12px; border-radius: 9px; cursor: pointer; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13.5px; }

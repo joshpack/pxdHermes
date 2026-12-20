@@ -68,23 +68,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       typeof window.hermes.windowAction === 'function' && typeof window.hermes.onWindowMaximized === 'function'
     )()`));
     check('window IPC does not accept unknown commands', await js("window.hermes.windowAction('unknown')") === false);
-    check('app toolbar collapses the sidebar and widens the chat', await js(`(() => {
+    check('sidebar collapses into a clickable icon rail and widens the chat', await js(`(() => {
       const toggle = document.querySelector('#toggleSidebar');
       if (!toggle) return false;
       const chat = document.querySelector('#chat');
       const before = chat.getBoundingClientRect().width;
+      const sidebar = document.querySelector('#sidebar');
+      const full = sidebar.getBoundingClientRect().width;
       toggle.click();
-      return toggle.getAttribute('aria-expanded') === 'false' &&
-        document.querySelector('#sidebar').getBoundingClientRect().width === 0 &&
+      const compact = sidebar.getBoundingClientRect().width;
+      return toggle.getAttribute('aria-expanded') === 'false' && toggle.title === 'Expand sidebar' &&
+        compact > 0 && compact < full / 2 &&
+        [...sidebar.querySelectorAll('nav button, #newChat')].every((b) => b.getBoundingClientRect().width > 0 &&
+          b.getAttribute('aria-label') && b.title && getComputedStyle(b.querySelector('.sidebar-label')).display === 'none') &&
+        document.querySelector('#chatSearch').getBoundingClientRect().width === 0 &&
         chat.getBoundingClientRect().width > before;
     })()`));
     await js('location.reload()');
     await waitFor("document.querySelector('#conn .txt').textContent === 'Connected'", 'connection after reload');
-    check('sidebar choice survives reload and toggle restores navigation', await js(`(() => {
+    check('collapsed rail survives reload and routes to Settings', await js(`(() => {
       const t = document.querySelector('#toggleSidebar');
-      if (!t || t.getAttribute('aria-expanded') !== 'false') return false;
-      t.click();
-      return t.getAttribute('aria-expanded') === 'true' && document.querySelector('#sidebar').getBoundingClientRect().width > 0;
+      if (!t || t.getAttribute('aria-expanded') !== 'false' || t.title !== 'Expand sidebar') return false;
+      document.querySelector('#sidebar [data-tab=settings]').click();
+      return document.querySelector('#settings').classList.contains('active') &&
+        document.querySelector('#sidebar').getBoundingClientRect().width > 0 && t.getAttribute('aria-expanded') === 'false';
+    })()`));
+    check('chat search shortcut restores the full sidebar and focuses search', await js(`(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+      const toggle = document.querySelector('#toggleSidebar');
+      return toggle.getAttribute('aria-expanded') === 'true' && toggle.title === 'Collapse sidebar' &&
+        document.activeElement === document.querySelector('#chatSearch') &&
+        document.querySelector('#sidebar .sidebar-label').getBoundingClientRect().width > 0;
     })()`));
     check('connection dot is vertically aligned with the status label', await js(`(() => {
       const center = (selector) => { const {top, height} = document.querySelector(selector).getBoundingClientRect(); return top + height / 2; };
