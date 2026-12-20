@@ -7,6 +7,8 @@ function start(port = 0, key = 'testkey') {
   const sessions = new Map([['s1', { id: 's1', title: 'First chat', source: 'api_server', message_count: 2 }]]);
   const msgs = new Map([['s1', [
     { id: 1, role: 'user', content: 'hello' }, { id: 2, role: 'assistant', content: 'Hi! ```\ncode\n```' }]]]);
+  // Hermes stores the schedule string parsed: cron, interval or a one-off run.
+  const asSchedule = (x) => (/^\d{4}-\d\d-\d\dT/.test(x) ? { kind: 'once', run_at: x, display: x } : /^every /.test(x) ? { kind: 'interval', minutes: 60, display: x } : { kind: 'cron', expr: x, display: x });
   const jobs = [{ id: 'j1', name: 'Daily check', prompt: 'check disk', schedule_display: 'every 1d', enabled: true }];
   const runs = new Map();
   const seen = [];
@@ -134,7 +136,11 @@ function start(port = 0, key = 'testkey') {
     if (p === '/api/jobs' && req.method === 'GET') return send(200, { jobs });
     if (p === '/api/jobs' && req.method === 'POST') {
       if (!json.name) return send(400, { error: 'Name is required' });
-      const j = { id: `j${jobs.length + 1}`, enabled: true, ...json }; jobs.push(j); return send(200, { job: j });
+      const j = { id: `j${jobs.length + 1}`, enabled: true, ...json, schedule: asSchedule(json.schedule) }; jobs.push(j); lastRun.job = json; return send(200, { job: j });
+    }
+    if ((m = p.match(/^\/api\/jobs\/([^/]+)$/)) && req.method === 'PATCH') {
+      const j = jobs.find((x) => x.id === m[1]); if (!j) return send(404, { error: 'Job not found' });
+      Object.assign(j, json, json.schedule ? { schedule: asSchedule(json.schedule) } : {}); lastRun.jobPatch = json; return send(200, { job: j });
     }
     if ((m = p.match(/^\/api\/jobs\/([^/]+)\/(pause|resume|run)$/))) {
       const j = jobs.find((x) => x.id === m[1]); if (!j) return send(404, { error: 'Job not found' });

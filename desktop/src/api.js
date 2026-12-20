@@ -99,6 +99,7 @@ const api = {
   },
   listJobs: (c) => call(c, 'GET', '/api/jobs?include_disabled=true'),
   createJob: (c, job) => call(c, 'POST', '/api/jobs', job),
+  updateJob: (c, id, fields) => call(c, 'PATCH', `/api/jobs/${encodeURIComponent(id)}`, fields),
   jobAction: (c, id, action) => call(c, 'POST', `/api/jobs/${encodeURIComponent(id)}/${action}`, {}),
   deleteJob: (c, id) => call(c, 'DELETE', `/api/jobs/${encodeURIComponent(id)}`),
   skills: (c) => call(c, 'GET', '/v1/skills'),

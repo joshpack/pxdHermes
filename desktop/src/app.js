@@ -29,7 +29,7 @@ const HERMES_COMMANDS = [
   ['hermes moa', 'Mixture of Agents model slots'], ['hermes setup', 'Interactive setup wizard'],
   ['hermes status', 'Status of all components'], ['hermes doctor', 'Check configuration and dependencies'],
   ['hermes config', 'View and edit configuration'], ['hermes gateway restart', 'Restart the gateway (and this API)'],
-  ['hermes pause / resume', 'Emergency stop for cron, kanban and new turns'], ['hermes cron', 'Scheduled jobs'],
+  ['hermes pause / resume', 'Emergency stop for cron, kanban and new turns'], ['hermes cron', 'Routines (scheduled jobs)'],
   ['hermes skills', 'Search, install and manage skills'], ['hermes bundles', 'Skill bundles (aliases for several skills)'],
   ['hermes curator', 'Background skill maintenance'], ['hermes plugins', 'Manage plugins'],
   ['hermes auth', 'Provider credentials'], ['hermes logout', 'Sign out of a provider'],
@@ -403,7 +403,7 @@ const ACTIVE_LABELS = {
   browser_snapshot: 'Looking at the page', browser_click: 'Clicking on the page', browser_type: 'Typing on the page',
   browser_vision: 'Looking at the page', vision_analyze: 'Looking at an image', image_generate: 'Making an image',
   memory: 'Updating memory', session_search: 'Searching past chats', todo: 'Updating its plan', todo_list: 'Updating its plan',
-  clarify: 'Asking a question', delegate_task: 'Handing work to subagents', cronjob: 'Managing a scheduled job',
+  clarify: 'Asking a question', delegate_task: 'Handing work to subagents', cronjob: 'Managing a routine',
   send_message: 'Sending a message', text_to_speech: 'Making audio',
 };
 function makeStatus() {
@@ -572,7 +572,7 @@ const TOOL_LABELS = {
   browser_snapshot: 'Looked at the page', browser_click: 'Clicked on the page', browser_type: 'Typed on the page',
   browser_vision: 'Looked at the page', vision_analyze: 'Looked at an image', image_generate: 'Made an image',
   memory: 'Updated memory', session_search: 'Searched past chats', todo: 'Updated its plan', todo_list: 'Updated its plan',
-  clarify: 'Asked a question', delegate_task: 'Handed work to subagents', cronjob: 'Managed a scheduled job',
+  clarify: 'Asked a question', delegate_task: 'Handed work to subagents', cronjob: 'Managed a routine',
   send_message: 'Sent a message', text_to_speech: 'Made audio',
 };
 function toolLabel(name) {
@@ -1125,30 +1125,179 @@ function showApproval(runId, ev) {
   box.append(row); $('messages').append(box);
 }
 
-// ---------- jobs ----------
+// ---------- routines (Hermes's scheduled jobs; /api/jobs) ----------
+// The form builds the schedule from plain choices; Hermes takes cron for days and times, "every Nh" style
+// intervals and a local date-time for a one-off run, each in the routine's own timezone.
+const LOCAL_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+let editingJob = null; // the routine being edited, or null for a new one
+let pickedDays = new Set([1]);
+function tzLabel(tz) {
+  try {
+    const n = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'long' }).formatToParts(new Date()).find((x) => x.type === 'timeZoneName')?.value;
+    return n ? n.replace(/ (Standard|Daylight) Time$/, ' time') : tz;
+  } catch { return tz; }
+}
+function clockText(h, m) { return new Date(2000, 0, 1, h, m).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+function ordinal(n) { const v = n % 100; return `${n}${['th', 'st', 'nd', 'rd'][(v - 20) % 10] || ['th', 'st', 'nd', 'rd'][v] || 'th'}`; }
+function dayList(days) {
+  const names = [...days].sort((a, b) => a - b).map((d) => DAY_LONG[d]);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] || '';
+}
+// {repeat, h, m, days, dom, every, date, cron} -> what Hermes stores and a plain sentence.
+function buildSchedule(v) {
+  const t = clockText(v.h, v.m);
+  switch (v.repeat) {
+    case 'daily': return { schedule: `${v.m} ${v.h} * * *`, text: `Every day at ${t}` };
+    case 'weekdays': return { schedule: `${v.m} ${v.h} * * 1-5`, text: `Every weekday at ${t}` };
+    case 'weekends': return { schedule: `${v.m} ${v.h} * * 0,6`, text: `Every Saturday and Sunday at ${t}` };
+    case 'days':
+      if (!v.days.size) return { error: 'Pick at least one day.' };
+      return { schedule: `${v.m} ${v.h} * * ${[...v.days].sort((a, b) => a - b).join(',')}`, text: `Every ${dayList(v.days)} at ${t}` };
+    case 'monthly': return { schedule: `${v.m} ${v.h} ${v.dom} * *`, text: `On the ${ordinal(v.dom)} of every month at ${t}` };
+    case 'hours': return { schedule: v.every === 1 ? '0 * * * *' : `0 */${v.every} * * *`, text: v.every === 1 ? 'Every hour, on the hour' : `Every ${v.every} hours, on the hour` };
+    case 'once': {
+      if (!v.date) return { error: 'Pick a date.' };
+      const when = new Date(`${v.date}T${String(v.h).padStart(2, '0')}:${String(v.m).padStart(2, '0')}:00`);
+      return { schedule: `${v.date}T${String(v.h).padStart(2, '0')}:${String(v.m).padStart(2, '0')}:00`,
+        text: `Once, on ${when.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} at ${t}`, when };
+    }
+    default: {
+      const c = String(v.cron || '').trim();
+      if (!c) return { error: 'Enter a cron schedule, e.g. 0 9 * * 1-5.' };
+      const known = describeCron(c);
+      return { schedule: c, text: known || `Custom schedule: ${c}` };
+    }
+  }
+}
+// The schedules this form makes, read back into words (and into the form's choices for editing).
+function parseCron(expr) {
+  const f = String(expr || '').trim().split(/\s+/);
+  if (f.length !== 5) return null;
+  const [mi, hr, dom, mon, dow] = f;
+  if (mon !== '*') return null;
+  if (mi === '0' && dom === '*' && dow === '*' && (hr === '*' || /^\*\/\d+$/.test(hr))) return { repeat: 'hours', every: hr === '*' ? 1 : Number(hr.slice(2)) };
+  if (!/^\d+$/.test(mi) || !/^\d+$/.test(hr)) return null;
+  const h = Number(hr); const m = Number(mi);
+  if (h > 23 || m > 59) return null;
+  if (dom === '*' && dow === '*') return { repeat: 'daily', h, m };
+  if (dom === '*' && dow === '1-5') return { repeat: 'weekdays', h, m };
+  if (dom === '*' && (dow === '0,6' || dow === '6,0')) return { repeat: 'weekends', h, m };
+  if (dom === '*' && /^[0-7](,[0-7])*$/.test(dow)) return { repeat: 'days', h, m, days: new Set(dow.split(',').map((d) => Number(d) % 7)) };
+  if (/^\d+$/.test(dom) && Number(dom) >= 1 && Number(dom) <= 31 && dow === '*') return { repeat: 'monthly', h, m, dom: Number(dom) };
+  return null;
+}
+function describeCron(expr) {
+  const p = parseCron(expr);
+  if (!p) return '';
+  return buildSchedule({ h: 0, m: 0, days: new Set(), dom: 1, every: 1, ...p }).text;
+}
+function describeJob(j) {
+  const sc = j.schedule && typeof j.schedule === 'object' ? j.schedule : {};
+  let text = '';
+  if (sc.kind === 'cron' || (!sc.kind && typeof j.schedule === 'string')) text = describeCron(sc.expr || j.schedule);
+  else if (sc.kind === 'interval' && sc.minutes) {
+    const mins = Number(sc.minutes);
+    text = mins % 60 === 0 ? `Every ${mins === 60 ? 'hour' : `${mins / 60} hours`}` : `Every ${mins} minutes`;
+  } else if (sc.kind === 'once' && sc.run_at) {
+    text = `Once, on ${new Date(sc.run_at).toLocaleString([], { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+  }
+  if (!text) text = j.schedule_display || sc.display || sc.expr || (typeof j.schedule === 'string' ? j.schedule : '');
+  const tz = j.timezone || '';
+  if (sc.kind !== 'once' && sc.kind !== 'interval') text += tz ? (tz === LOCAL_TZ ? '' : ` (${tzLabel(tz)})`) : ' (server time, UTC)';
+  return text;
+}
+function formValues() {
+  const [h, m] = ($('jobTime').value || '08:00').split(':').map(Number);
+  return { repeat: $('jobRepeat').value, h, m, days: pickedDays, dom: Number($('jobDom').value || 1), every: Number($('jobEvery').value || 1),
+    date: $('jobDate').value, cron: $('jobCron').value };
+}
+function renderJobForm() {
+  const r = $('jobRepeat').value;
+  const show = (id, on) => { $(id).hidden = !on; };
+  show('jobDateF', r === 'once'); show('jobDomF', r === 'monthly'); show('jobEveryF', r === 'hours');
+  show('jobTimeF', !['hours', 'custom'].includes(r)); show('jobCronF', r === 'custom'); show('jobDays', r === 'days');
+  $('jobDays').querySelectorAll('button').forEach((b) => { const on = pickedDays.has(Number(b.dataset.day)); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  const b = buildSchedule(formValues());
+  const sum = $('jobSummary');
+  sum.classList.toggle('bad', !!b.error);
+  if (b.error) { sum.textContent = b.error; return b; }
+  const past = b.when && b.when < new Date();
+  sum.textContent = `${b.text}${r === 'hours' ? '' : `, ${tzLabel(LOCAL_TZ)}`}.${past ? ' That time has already passed.' : ''}`;
+  sum.classList.toggle('bad', !!past);
+  return b;
+}
+function resetJobForm() {
+  editingJob = null; $('jobForm').reset(); pickedDays = new Set([1]);
+  $('jobTime').value = '08:00'; $('jobDom').value = '1'; $('jobDate').value = new Date().toLocaleDateString('en-CA');
+  $('jobFormTitle').textContent = 'New routine'; $('jobSubmit').textContent = 'Add routine'; $('jobCancel').hidden = true;
+  renderJobForm();
+}
+function editJob(j) {
+  editingJob = j;
+  $('jobName').value = j.name || ''; $('jobPrompt').value = j.prompt || '';
+  const deliver = j.deliver || 'local';
+  if (![...$('jobDeliver').options].some((o) => o.value === deliver)) $('jobDeliver').append(new Option(deliver, deliver));
+  $('jobDeliver').value = deliver;
+  const sc = j.schedule && typeof j.schedule === 'object' ? j.schedule : { expr: j.schedule };
+  const p = sc.kind === 'once' ? null : parseCron(sc.expr);
+  const pad = (n) => String(n).padStart(2, '0');
+  if (sc.kind === 'once' && sc.run_at) {
+    const d = new Date(sc.run_at);
+    $('jobRepeat').value = 'once'; $('jobDate').value = d.toLocaleDateString('en-CA'); $('jobTime').value = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  } else if (p) {
+    $('jobRepeat').value = p.repeat;
+    if (p.h != null) $('jobTime').value = `${pad(p.h)}:${pad(p.m)}`;
+    if (p.days) pickedDays = p.days;
+    if (p.dom) $('jobDom').value = String(Math.min(p.dom, 28));
+    if (p.every) $('jobEvery').value = String(p.every);
+  } else {
+    $('jobRepeat').value = 'custom';
+    $('jobCron').value = sc.kind === 'interval' && sc.minutes ? `every ${sc.minutes}m` : (sc.expr || j.schedule_display || '');
+  }
+  $('jobFormTitle').textContent = `Edit “${j.name || 'routine'}”`; $('jobSubmit').textContent = 'Save changes'; $('jobCancel').hidden = false;
+  renderJobForm();
+  $('jobForm').scrollIntoView({ block: 'start', behavior: 'smooth' }); $('jobName').focus();
+}
+(function initJobForm() {
+  for (let d = 1; d <= 28; d++) $('jobDom').append(new Option(ordinal(d), String(d)));
+  [1, 2, 3, 4, 5, 6, 0].forEach((d) => {
+    const b = el('button', 'day', DAY_SHORT[d]); b.type = 'button'; b.dataset.day = String(d); b.title = DAY_LONG[d];
+    b.onclick = () => { if (pickedDays.has(d)) pickedDays.delete(d); else pickedDays.add(d); renderJobForm(); };
+    $('jobDays').append(b);
+  });
+  for (const id of ['jobRepeat', 'jobTime', 'jobDom', 'jobEvery', 'jobDate', 'jobCron']) $(id).addEventListener('input', renderJobForm);
+  $('jobRepeat').addEventListener('change', renderJobForm);
+  $('jobCancel').onclick = resetJobForm;
+  resetJobForm();
+})();
+
 async function loadJobs() {
   const list = $('jobList');
   try {
     const res = await H.call('listJobs');
     const jobs = res.jobs || res.data || (Array.isArray(res) ? res : []);
     list.replaceChildren();
-    if (!jobs.length) list.append(el('p', 'hint', 'No scheduled jobs.'));
+    if (!jobs.length) list.append(el('p', 'hint', 'No routines yet.'));
     for (const j of jobs) {
       const d = el('div', 'job');
       const paused = j.paused || j.state === 'paused' || j.enabled === false;
       const title = el('strong', null, j.name || j.id);
       title.append(el('span', `badge${paused ? '' : ' on'}`, paused ? 'paused' : 'active'));
       d.append(title);
-      const sched = j.schedule_display || j.schedule?.display || j.schedule?.expr || (typeof j.schedule === 'string' ? j.schedule : '');
-      const next = j.next_run_at ? ` · next ${new Date(typeof j.next_run_at === 'number' ? j.next_run_at * 1000 : j.next_run_at).toLocaleString()}` : '';
-      const last = j.last_status ? ` · last run ${j.last_status}` : '';
-      d.append(el('div', 'meta', `${sched}${next}${last}`));
+      const bits = [describeJob(j)];
+      if (j.next_run_at && !paused) bits.push(`next ${new Date(typeof j.next_run_at === 'number' ? j.next_run_at * 1000 : j.next_run_at).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`);
+      bits.push(j.deliver === 'telegram' ? 'results to Telegram' : j.deliver && j.deliver !== 'local' ? `results to ${j.deliver}` : 'results kept in Hermes');
+      if (j.last_status) bits.push(`last run ${j.last_status}`);
+      d.append(el('div', 'meta', bits.join(' · ')));
       d.append(el('div', null, j.prompt || ''));
       const acts = el('div', 'acts');
       const btn = (label, fn, cls) => { const b = el('button', cls || 'ghost', label); b.onclick = async () => { try { await fn(); loadJobs(); } catch (e) { alert(e.message); } }; acts.append(b); };
       btn('Run now', () => H.call('jobAction', j.id, 'run'));
+      const ed = el('button', 'ghost', 'Edit'); ed.onclick = () => editJob(j); acts.append(ed);
       btn(paused ? 'Resume' : 'Pause', () => H.call('jobAction', j.id, paused ? 'resume' : 'pause'));
-      btn('Delete', () => (confirm('Delete this job?') ? H.call('deleteJob', j.id) : null), 'ghost danger');
+      btn('Delete', () => (confirm(`Delete the routine “${j.name || j.id}”?`) ? H.call('deleteJob', j.id) : null), 'ghost danger');
       d.append(acts); list.append(d);
     }
   } catch (e) { list.replaceChildren(el('p', 'error', e.message)); }
@@ -1156,8 +1305,16 @@ async function loadJobs() {
 $('refreshJobs').onclick = loadJobs;
 $('jobForm').onsubmit = async (e) => {
   e.preventDefault();
-  const job = { name: $('jobName').value.trim(), prompt: $('jobPrompt').value.trim(), schedule: $('jobSchedule').value.trim() };
-  try { await H.call('createJob', job); e.target.reset(); loadJobs(); } catch (err) { alert(err.message); }
+  const b = renderJobForm();
+  if (b.error) return;
+  const fields = { name: $('jobName').value.trim(), prompt: $('jobPrompt').value.trim(), schedule: b.schedule, deliver: $('jobDeliver').value };
+  // A typed cron or interval keeps its zone when edited; everything picked here is in this computer's time.
+  if ($('jobRepeat').value !== 'custom' || !editingJob) fields.timezone = LOCAL_TZ;
+  try {
+    if (editingJob) await H.call('updateJob', editingJob.id, fields);
+    else await H.call('createJob', fields);
+    resetJobForm(); loadJobs();
+  } catch (err) { alert(err.message); }
 };
 
 // ---------- reference ----------

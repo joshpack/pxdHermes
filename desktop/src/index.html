@@ -15,7 +15,7 @@
   <button id="newChat" class="new-chat"><span>＋</span> New chat</button>
   <nav>
     <button data-tab="chat" class="tab active"><span class="ic">💬</span>Chats</button>
-    <button data-tab="jobs" class="tab"><span class="ic">⏱</span>Jobs</button>
+    <button data-tab="jobs" class="tab"><span class="ic">⏱</span>Routines</button>
     <button data-tab="connections" class="tab"><span class="ic">🔌</span>Connections</button>
     <button data-tab="reference" class="tab"><span class="ic">📖</span>Reference</button>
     <button data-tab="settings" class="tab"><span class="ic">⚙</span>Settings</button>
@@ -70,11 +70,29 @@
 
 <section id="jobs" class="page scroll">
   <div class="col">
-    <h2>Scheduled jobs <button id="refreshJobs" class="ghost">Refresh</button></h2>
-    <form id="jobForm" class="card">
-      <div class="row2"><input id="jobName" placeholder="Name" required><input id="jobSchedule" placeholder="Schedule, e.g. every 1h or 0 9 * * *" required></div>
-      <textarea id="jobPrompt" rows="2" placeholder="What should Hermes do?" required></textarea>
-      <div><button class="primary" type="submit">Add job</button></div>
+    <h2>Routines <button id="refreshJobs" class="ghost">Refresh</button></h2>
+    <p class="hint">Hermes runs routines on its own at the times you set, even when this app is closed.</p>
+    <form id="jobForm" class="card routine-form">
+      <div class="form-head"><strong id="jobFormTitle">New routine</strong><button type="button" id="jobCancel" class="ghost" hidden>Cancel</button></div>
+      <input id="jobName" placeholder="Name, e.g. Morning briefing" required maxlength="200" aria-label="Name">
+      <textarea id="jobPrompt" rows="3" placeholder="What should Hermes do each time?" required aria-label="What should Hermes do each time?"></textarea>
+      <div class="sched">
+        <label class="fld"><span>Repeat</span><select id="jobRepeat">
+          <option value="daily">Every day</option><option value="weekdays">Weekdays (Mon–Fri)</option><option value="weekends">Weekends (Sat–Sun)</option>
+          <option value="days">On certain days</option><option value="monthly">Once a month</option><option value="hours">Every few hours</option>
+          <option value="once">Just once</option><option value="custom">Custom (cron)</option></select></label>
+        <label class="fld" id="jobDateF"><span>Date</span><input type="date" id="jobDate"></label>
+        <label class="fld" id="jobDomF"><span>Day of the month</span><select id="jobDom"></select></label>
+        <label class="fld" id="jobEveryF"><span>Every</span><select id="jobEvery">
+          <option value="1">hour</option><option value="2">2 hours</option><option value="3">3 hours</option><option value="4">4 hours</option>
+          <option value="6">6 hours</option><option value="8">8 hours</option><option value="12">12 hours</option></select></label>
+        <label class="fld" id="jobTimeF"><span>Time</span><input type="time" id="jobTime" value="08:00" step="300"></label>
+        <label class="fld" id="jobCronF"><span>Cron schedule</span><input id="jobCron" placeholder="0 9 * * 1-5"></label>
+        <label class="fld"><span>Send results to</span><select id="jobDeliver"><option value="telegram">Telegram</option><option value="local">Keep in Hermes</option></select></label>
+      </div>
+      <div id="jobDays" class="days" role="group" aria-label="Days of the week"></div>
+      <div id="jobSummary" class="sched-sum" aria-live="polite"></div>
+      <div><button class="primary" type="submit" id="jobSubmit">Add routine</button></div>
     </form>
     <div id="jobList"></div>
   </div>
