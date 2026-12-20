@@ -221,7 +221,7 @@ document.addEventListener('keydown', (e) => {
 
 function newChat() {
   if (activeRun) return;
-  current = null; currentSource = null; $('roNote').hidden = true;
+  current = null; currentSource = null; $('roNote').hidden = true; rememberChat(null);
   $('convTitle').textContent = 'New chat';
   $('messages').replaceChildren(); setWelcome();
   showTab('chat'); loadSessions(); $('input').focus();
@@ -230,8 +230,41 @@ function newChat() {
 let sessionModels = {};
 const sessionNames = {};
 let histGroup = null;
+// ---------- reopen the last chat after a restart (Hermes restarts the app to load a new build) ----------
+const LAST_CHAT_KEY = 'pxd.lastChat';
+function lastChat() { try { const v = JSON.parse(localStorage.getItem(LAST_CHAT_KEY) || 'null'); return v && typeof v.id === 'string' ? v : null; } catch { return null; } }
+function rememberChat(patch) {
+  try {
+    if (patch === null) { localStorage.removeItem(LAST_CHAT_KEY); return; }
+    localStorage.setItem(LAST_CHAT_KEY, JSON.stringify({ ...(lastChat() || {}), ...patch }));
+  } catch { /* storage can be unavailable */ }
+}
+const RUN_DONE = /^(completed|complete|succeeded|success|failed|error|cancelled|canceled|stopped|interrupted|expired)$/i;
+// A reply that was still being written when the app closed: show that Hermes is working, then reload the chat.
+async function followOrphanRun(id, title, source, runId) {
+  const status = makeStatus(); status._text.textContent = 'Hermes is still working on this…';
+  $('messages').append(status); scroll();
+  const until = Date.now() + 45 * 60 * 1000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 3000));
+    if (current !== id || activeRun) { stopStatus(status); return; }
+    let st = '';
+    try { st = String((await H.call('getRun', runId))?.status || ''); } catch { st = 'gone'; }
+    if (st === 'gone' || RUN_DONE.test(st)) break;
+  }
+  stopStatus(status); rememberChat({ runId: null });
+  if (current === id && !activeRun) openSession(id, title, source);
+}
+async function reopenLastChat() {
+  const last = lastChat();
+  if (!last || current) return;
+  await openSession(last.id, last.title, last.source);
+  if (last.runId) followOrphanRun(last.id, last.title, last.source, last.runId);
+}
+
 async function openSession(id, title, source) {
   histGroup = null;
+  rememberChat({ id, title: title || id, source: source || null, runId: lastChat()?.id === id ? lastChat().runId || null : null });
   const sessionModel = sessionModels[id] || '';
   current = id; currentSource = source || null;
   $('roNote').hidden = !readOnly(currentSource);
@@ -785,6 +818,7 @@ function modelLabel() {
 
 async function loadModels() {
   try { modelOptions = await H.call('models'); } catch { modelOptions = null; }
+  loadGoatLimit();
   $('modelLabel').textContent = modelLabel();
   renderUsage(); renderModeControls();
 }
@@ -879,47 +913,74 @@ function resetText(iso) {
   return `resets ${t.toLocaleDateString([], { weekday: 'short' })} ${t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
 }
 function usageLevel(p) { return p >= 100 ? 'full' : p >= USAGE_WARN ? 'red' : p >= 50 ? 'yellow' : 'green'; }
+// Both of Josh's plans are shown whatever model is picked: ChatGPT Plus (5-hour and weekly %, from Hermes)
+// and Goat (CommandCode has no usage API, so only "OK" or "limited until …", from the server's log).
+let goatLimit = null; // { state: 'ok' | 'limited', resets_at } or null when unknown
+async function loadGoatLimit() {
+  try { goatLimit = H.goatLimit ? await H.goatLimit() : null; } catch { goatLimit = null; }
+  renderUsage();
+}
+const pctOf = (w) => Math.max(0, Math.min(100, Math.round(w.used_percent)));
+const winLabel = (w) => (/session/i.test(w.label) ? '5h' : /week/i.test(w.label) ? 'Week' : w.label);
+function clockAt(iso) { return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+function planRows() {
+  const provs = modelOptions?.providers || [];
+  const rows = [];
+  const codex = provs.find((p) => p.slug === 'openai-codex');
+  const cw = (codex?.usage?.windows || []).filter((w) => typeof w.used_percent === 'number' && w.resets_at);
+  if (codex) rows.push({ name: 'ChatGPT Plus', windows: cw });
+  const goatLive = goatLimit?.state === 'limited' && goatLimit.resets_at && Date.parse(goatLimit.resets_at) > Date.now();
+  if (goatLimit || provs.some((p) => /^commandcode/.test(p.slug))) rows.push({ name: 'Goat', goat: goatLimit ? (goatLive ? 'limited' : 'ok') : 'unknown', resets_at: goatLive ? goatLimit.resets_at : null });
+  return rows;
+}
 function renderUsage() {
-  const box = $('usage'); const warn = $('usageWarn');
-  const slug = cfg.model?.provider || modelOptions?.provider;
-  const prov = (modelOptions?.providers || []).find((p) => p.slug === slug);
-  const windows = (prov?.usage?.windows || []).filter((w) => typeof w.used_percent === 'number' && w.resets_at);
+  const box = $('usage'); const warn = $('usageWarn'); const ring = $('usageRing');
+  const rows = planRows();
   box.replaceChildren();
-  const ring = $('usageRing');
-  if (!windows.length) {
-    box.hidden = true; warn.hidden = true;
-    // Still shown, as an empty dashed ring, so the bar keeps its shape; the tooltip says why there is no figure.
-    ring.hidden = !prov; ring.className = 'usage-ring none';
+  box.hidden = !rows.length;
+  const tips = []; const lines = []; let top = -1;
+  for (const r of rows) {
+    const row = el('div', 'plan-row');
+    row.append(el('span', 'plan-name', r.name));
+    if (r.windows) {
+      if (!r.windows.length) { row.append(el('span', 'plan-note', 'no usage reported yet')); lines.push(`${r.name}: no usage reported yet`); }
+      for (const w of r.windows) {
+        const pct = pctOf(w); top = Math.max(top, pct);
+        const item = el('div', `usage-item ${usageLevel(pct)}`);
+        const bar = el('span', 'usage-bar'); const fill = el('span', 'usage-fill'); fill.style.width = `${pct}%`; bar.append(fill);
+        item.append(el('span', 'usage-lbl', winLabel(w)), bar, el('span', 'usage-pct', `${pct}%`));
+        item.title = `${r.name} · ${w.label}: ${pct}% used, ${resetText(w.resets_at)}`;
+        row.append(item); lines.push(`${r.name} ${w.label}: ${pct}% used, ${resetText(w.resets_at)}`);
+        if (pct >= USAGE_WARN) tips.push({ pct, text: `${pct >= 100 ? 'You have reached' : `You've used ${pct}% of`} your ${w.label.toLowerCase()} limit on ${r.name}. It ${resetText(w.resets_at)}.` });
+      }
+    } else {
+      const txt = r.goat === 'limited' ? `5-hour limit reached · ${resetText(r.resets_at)}` : r.goat === 'ok' ? 'OK, not at its limit' : 'status unknown';
+      const chip = el('span', `plan-chip ${r.goat === 'limited' ? 'full' : r.goat === 'ok' ? 'green' : 'none'}`, txt);
+      chip.title = 'CommandCode does not report usage percentages, only when its 5-hour limit is hit.';
+      row.append(chip); lines.push(`Goat: ${txt}`);
+      if (r.goat === 'limited') {
+        top = 100;
+        tips.push({ pct: 100, text: `Goat has reached its 5-hour limit, so Hermes is using ChatGPT Plus until ${clockAt(r.resets_at)}.` });
+      }
+    }
+    box.append(row);
+  }
+  ring.hidden = !rows.length;
+  if (top < 0) {
+    ring.className = 'usage-ring none';
     ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', '0 100');
-    ring.title = prov ? `${provName(prov)} does not report plan usage to Hermes` : '';
-    ring.setAttribute('aria-label', ring.title);
-    return;
+  } else {
+    ring.className = `usage-ring ${usageLevel(top)}`;
+    ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', `${top} 100`);
   }
-  box.hidden = false;
-  // Always-visible ring: fills with the busiest window, green → yellow → red.
-  const pcts = windows.map((w) => Math.max(0, Math.min(100, Math.round(w.used_percent))));
-  const top = Math.max(...pcts);
-  ring.hidden = false;
-  ring.className = `usage-ring ${usageLevel(top)}`;
-  ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', `${top} 100`);
-  ring.title = `${provName(prov)}\n${windows.map((w, i) => `${w.label}: ${pcts[i]}% used, ${resetText(w.resets_at)}`).join('\n')}`;
-  ring.setAttribute('aria-label', `Plan usage ${top}%`);
-  const tips = [];
-  for (const w of windows) {
-    const pct = Math.max(0, Math.min(100, Math.round(w.used_percent)));
-    const label = /session/i.test(w.label) ? '5h' : /week/i.test(w.label) ? 'Week' : w.label;
-    const item = el('div', `usage-item ${usageLevel(pct)}`);
-    const bar = el('span', 'usage-bar'); const fill = el('span', 'usage-fill'); fill.style.width = `${pct}%`; bar.append(fill);
-    item.append(el('span', 'usage-lbl', label), bar, el('span', 'usage-pct', `${pct}%`));
-    item.title = `${provName(prov)} · ${w.label}: ${pct}% used, ${resetText(w.resets_at)}`;
-    box.append(item);
-    if (pct >= USAGE_WARN) tips.push({ pct, text: `${pct >= 100 ? 'You have reached' : `You've used ${pct}% of`} your ${w.label.toLowerCase()} limit on ${provName(prov)}. It ${resetText(w.resets_at)}.` });
-  }
+  ring.title = lines.join('\n');
+  ring.setAttribute('aria-label', top < 0 ? 'Plan limits' : `Plan usage ${top}%`);
   tips.sort((a, b) => b.pct - a.pct);
   warn.hidden = !tips.length;
   warn.className = `usage-warn${tips[0]?.pct >= 100 ? ' full' : ''}`;
   warn.textContent = tips.map((t) => t.text).join(' ');
 }
+setInterval(loadGoatLimit, 2 * 60 * 1000);
 setInterval(() => { if (!activeRun) loadModels(); }, 5 * 60 * 1000);
 setInterval(renderUsage, 60 * 1000);
 
@@ -996,12 +1057,13 @@ $('composer').onsubmit = async (e) => {
   const thinking = makeStatus();
   try {
     if (current && readOnly(currentSource)) { current = null; currentSource = null; $('roNote').hidden = true; $('messages').replaceChildren(); }
-    if (!current) { const s = await H.call('createSession'); current = s.id; $('convTitle').textContent = text.slice(0, 60); }
+    if (!current) { const s = await H.call('createSession'); current = s.id; $('convTitle').textContent = text.slice(0, 60); rememberChat({ id: s.id, title: text.slice(0, 60), source: null, runId: null }); }
     addMsg('user', text);
     $('messages').append(thinking); scroll();
     input.value = ''; input.style.height = 'auto';
     const sessionId = current;
     const run = await H.call('startRun', sessionId, text, cfg.model || null, runModelOptions(), RUN_INSTRUCTIONS);
+    rememberChat({ id: sessionId, runId: run.run_id });
     activeRun = { runId: run.run_id, sessionId, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: cfg.model?.model || modelOptions?.model || '' };
     sending = false;
     setBusy(true);
@@ -1015,6 +1077,7 @@ function setBusy(b) { $('sendBtn').hidden = b; $('stopBtn').hidden = !b; }
 function finishRun() {
   setTimeout(loadModels, 1500); // usage moves after each reply
   const done = activeRun;
+  if (done && lastChat()?.id === done.sessionId) rememberChat({ runId: null });
   if (done) { done.endedAt = Date.now() / 1000; lastRun = done; setTimeout(pollSubagents, 300); }
   if (done?.plan) { done.plan.classList.remove('live'); }
   if (done?.sawPlan && runVisible(done)) refreshPlan(done, 2).then(() => done.plan?.classList.remove('live'));
@@ -1809,5 +1872,5 @@ $('cfgForm').onsubmit = async (e) => {
 (async () => {
   await loadSettings();
   setWelcome();
-  if (await checkConn()) { loadSessions(); loadModels(); } else showTab('settings');
+  if (await checkConn()) { loadSessions(); loadModels(); reopenLastChat(); } else showTab('settings');
 })();

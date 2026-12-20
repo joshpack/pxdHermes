@@ -37,6 +37,20 @@ class Connections {
     });
   }
 
+  // ---- Goat (CommandCode) plan limit: CommandCode has no usage API, so a script on the server reads the
+  // gateway log for the last 5-hour-limit refusal. Returns { state: 'ok' | 'limited', resets_at }.
+  async goatLimit(cfg) {
+    if (!cfg.sshHost) return null;
+    return Connections.parseGoat(await this.run(cfg, '~/.hermes/bin/goat-limit', null, 15000));
+  }
+
+  static parseGoat(text) {
+    let d; try { d = JSON.parse(String(text).trim().split('\n').pop()); } catch { return null; }
+    if (!d || (d.state !== 'ok' && d.state !== 'limited')) return null;
+    const t = typeof d.resets_at === 'string' && !Number.isNaN(Date.parse(d.resets_at)) ? d.resets_at : null;
+    return { state: d.state, resets_at: d.state === 'limited' ? t : null };
+  }
+
   // ---- hosted app connectors (Gmail, Cloudflare, ...) through the `hermes connectors` CLI over SSH ----
   // Names reach a remote shell, so they are checked hard before use.
   static okApp(s) { return typeof s === 'string' && /^[a-z0-9_]{1,64}$/.test(s); }

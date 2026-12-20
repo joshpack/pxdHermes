@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('hermes', {
   hostedList: () => ipcRenderer.invoke('hosted:list'),
   hostedConnect: (app, alias) => ipcRenderer.invoke('hosted:connect', app, alias),
   hostedDisconnect: (app, alias) => ipcRenderer.invoke('hosted:disconnect', app, alias),
+  goatLimit: () => ipcRenderer.invoke('limits:goat'),
   conn: (method, path, body) => ipcRenderer.invoke('conn:call', method, path, body),
   copy: (text) => navigator.clipboard.writeText(text),
   onRunEvent: (fn) => ipcRenderer.on('run:event', (_e, runId, ev) => fn(runId, ev)),

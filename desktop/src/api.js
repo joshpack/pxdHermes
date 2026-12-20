@@ -73,6 +73,7 @@ const api = {
     { input, session_id: sessionId, ...(model?.model ? { model: model.model, provider: model.provider } : {}),
       ...(typeof instructions === 'string' && instructions.trim() ? { instructions } : {}),
       ...(modelOptions && typeof modelOptions === 'object' && Object.keys(modelOptions).length ? { model_options: modelOptions } : {}) }),
+  getRun: (c, runId) => call(c, 'GET', `/v1/runs/${encodeURIComponent(runId)}`),
   stopRun: (c, runId) => call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {}),
   approve: async (c, runId, choice, requestId) => {
     // Match the live Hermes approval.respond contract; never infer a choice.

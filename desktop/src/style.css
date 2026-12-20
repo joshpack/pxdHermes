@@ -298,7 +298,13 @@ details.plat summary { cursor: pointer; color: var(--accent2); font-size: 13px; 
 .sub-foot { font-size: 11.5px; color: var(--faint); margin-left: 22px; }
 
 /* Plan usage */
-.usage { display: flex; gap: 14px; align-items: center; font-size: 12px; color: var(--faint); }
+.usage { display: flex; flex-direction: column; gap: 7px; font-size: 12px; color: var(--faint); }
+.plan-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.plan-name { min-width: 86px; color: var(--text); font-weight: 500; }
+.plan-note { font-style: italic; }
+.plan-chip { padding: 2px 8px; border-radius: 10px; background: rgba(111,191,115,0.14); color: #a9d9ab; }
+.plan-chip.full { background: rgba(229,115,95,0.16); color: #f3b3a6; }
+.plan-chip.none { background: rgba(255,255,255,0.06); color: var(--faint); }
 .usage[hidden] { display: none; }
 .usage-ring { width: 30px; height: 30px; padding: 5px; border: none; border-radius: 8px; background: transparent; display: inline-flex; cursor: pointer; }
 .usage-ring[hidden] { display: none; }

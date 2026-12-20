@@ -112,6 +112,7 @@ app.whenReady().then(() => {
   ipcMain.handle('hosted:list', () => conns.hostedList(withSshDefaults(cfg)));
   ipcMain.handle('hosted:connect', (_e, app, alias) => conns.hostedConnect(withSshDefaults(cfg), app, alias, (url) => { if (/^https:\/\//.test(url)) void shell.openExternal(url).catch(() => {}); }));
   ipcMain.handle('hosted:disconnect', (_e, app, alias) => conns.hostedDisconnect(withSshDefaults(cfg), app, alias));
+  ipcMain.handle('limits:goat', () => conns.goatLimit(withSshDefaults(cfg)).catch(() => null));
   ipcMain.handle('conn:call', (_e, method, p, body) => conns.call(method, p, body));
   ipcMain.handle('api', async (_e, name, ...args) => {
     if (!api[name]) throw new Error(`unknown call ${name}`);
