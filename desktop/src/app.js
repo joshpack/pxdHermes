@@ -57,6 +57,65 @@ function showTab(name) {
 }
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 
+// ---------- app toolbar ----------
+const SIDEBAR_KEY = 'pxd.sidebarCollapsed';
+function setSidebar(collapsed) {
+  $('sidebar').hidden = collapsed;
+  $('toggleSidebar').setAttribute('aria-expanded', String(!collapsed));
+  $('toggleSidebar').textContent = collapsed ? 'Show sidebar' : 'Hide sidebar';
+  try { localStorage.setItem(SIDEBAR_KEY, String(collapsed)); } catch { /* storage is optional */ }
+}
+try { setSidebar(localStorage.getItem(SIDEBAR_KEY) === 'true'); } catch { /* default visible */ }
+$('toggleSidebar').onclick = () => setSidebar(!$('sidebar').hidden);
+$('toolbarNewChat').onclick = newChat;
+
+const activityButtons = { browser: $('browserActivity'), terminal: $('terminalActivity') };
+let activityMode = null;
+function toolCategory(name) {
+  if (/^browser(?:_|$)/.test(name)) return 'browser';
+  if (/^(terminal|process|process_manage|execute_code)$/.test(name)) return 'terminal';
+  return '';
+}
+function renderToolActivity() {
+  for (const [kind, button] of Object.entries(activityButtons)) {
+    const rows = [...$('messages').querySelectorAll(`[data-tool-category="${kind}"]`)];
+    const live = rows.filter((row) => row.dataset.toolState === 'Running').length;
+    const badge = button.querySelector('.tool-live');
+    badge.hidden = !live;
+    badge.textContent = live ? `${live} running` : '';
+    if (activityMode !== kind) continue;
+    $('toolActivityEmpty').hidden = rows.length > 0;
+    const items = rows.slice(-50).reverse().map((row) => {
+      const item = el('li');
+      const status = row.dataset.toolState;
+      item.append(el('strong', '', row.querySelector('.act-label').textContent),
+        el('span', status === 'Failed' ? 'tool-state failed' : 'tool-state', status));
+      return item;
+    });
+    $('toolActivityList').replaceChildren(...items);
+  }
+}
+function showToolActivity(kind, restoreFocus = false) {
+  const previous = activityMode;
+  activityMode = kind;
+  $('toolActivity').hidden = !kind;
+  for (const [key, button] of Object.entries(activityButtons)) button.setAttribute('aria-expanded', String(key === kind));
+  if (kind) $('toolActivityTitle').textContent = kind === 'browser' ? 'Browser activity' : 'Terminal activity';
+  if (!kind && restoreFocus) activityButtons[previous]?.focus();
+  renderToolActivity();
+}
+for (const [kind, button] of Object.entries(activityButtons)) {
+  button.onclick = () => showToolActivity(activityMode === kind ? null : kind);
+}
+$('closeToolActivity').onclick = () => showToolActivity(null, true);
+function containsToolActivity(node) {
+  return node.nodeType === 1 && (node.hasAttribute('data-tool-category') || node.querySelector('[data-tool-category]'));
+}
+new MutationObserver((records) => {
+  if (records.some((record) => record.type === 'attributes' ||
+    [...record.addedNodes, ...record.removedNodes].some(containsToolActivity))) renderToolActivity();
+}).observe($('messages'), { childList: true, subtree: true, attributes: true, attributeFilter: ['data-tool-state'] });
+
 // ---------- text rendering (never inserts HTML from the server) ----------
 function renderText(node, text) {
   node.replaceChildren();
@@ -271,14 +330,16 @@ $('toBottom').onclick = () => { const s = $('scroller'); s.scrollTo({ top: s.scr
 document.addEventListener('keydown', (e) => {
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); }
-  else if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); $('chatSearch').focus(); $('chatSearch').select(); }
+  else if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); setSidebar(false); $('chatSearch').focus(); $('chatSearch').select(); }
   else if (ctrl && e.key === ',') { e.preventDefault(); showTab('settings'); }
   else if (ctrl && e.key.toLowerCase() === 'l') { e.preventDefault(); showTab('chat'); $('input').focus(); }
+  else if (e.key === 'Escape' && activityMode) { e.preventDefault(); showToolActivity(null, true); }
   else if (e.key === 'Escape' && activeRun && $('modelMenu').hidden) { $('stopBtn').click(); }
 });
 
 function newChat() {
   if (activeRun) return;
+  sessionLoadRevision += 1;
   current = null; currentSource = null; $('roNote').hidden = true; rememberChat(null);
   $('convTitle').textContent = 'New chat';
   $('messages').replaceChildren(); setWelcome();
@@ -288,6 +349,7 @@ function newChat() {
 let sessionModels = {};
 const sessionNames = {};
 let histGroup = null;
+let sessionLoadRevision = 0;
 // ---------- reopen the last chat after a restart (Hermes restarts the app to load a new build) ----------
 const LAST_CHAT_KEY = 'pxd.lastChat';
 function lastChat() { try { const v = JSON.parse(localStorage.getItem(LAST_CHAT_KEY) || 'null'); return v && typeof v.id === 'string' ? v : null; } catch { return null; } }
@@ -321,6 +383,7 @@ async function reopenLastChat() {
 }
 
 async function openSession(id, title, source) {
+  const revision = ++sessionLoadRevision;
   histGroup = null;
   rememberChat({ id, title: title || id, source: source || null, runId: lastChat()?.id === id ? lastChat().runId || null : null });
   const sessionModel = sessionModels[id] || '';
@@ -332,6 +395,7 @@ async function openSession(id, title, source) {
   loadSessions();
   try {
     const res = await H.call('messages', id);
+    if (revision !== sessionLoadRevision || current !== id) return;
     let histPlan = null;
     for (const m of res.data || []) {
       if (m.role === 'user') histPlan = null;
@@ -354,8 +418,8 @@ async function openSession(id, title, source) {
         }
       }
     }
-  } catch (e) { box.append(el('div', 'error', e.message)); }
-  if (current !== id) return; // another chat was opened while this one loaded
+  } catch (e) { if (revision === sessionLoadRevision && current === id) box.append(el('div', 'error', e.message)); }
+  if (revision !== sessionLoadRevision || current !== id) return;
   reattachRun(id);
   setWelcome(); scroll();
 }
@@ -729,6 +793,8 @@ function addStep(g, name, preview) {
   if (det) row.append(el('span', 'act-detail', det));
   row.title = name;
   row._state = state; row._name = name;
+  const category = toolCategory(name);
+  if (category) { row.dataset.toolCategory = category; row.dataset.toolState = g._parts.history ? 'Recorded' : 'Running'; }
   p.list.append(row); p.count += 1;
   p.last.textContent = det ? `· ${toolLabel(name)}: ${det}` : `· ${toolLabel(name)}`;
   updateGroup(g);
@@ -736,6 +802,7 @@ function addStep(g, name, preview) {
 }
 function finishStep(g, row, isErr, preview, duration) {
   if (!row) return;
+  if (row.dataset.toolCategory && !g._parts.history) row.dataset.toolState = isErr ? 'Failed' : 'Finished';
   row._state.className = isErr ? 'act-err' : 'act-ok'; row._state.textContent = isErr ? '✕' : '✓';
   if (isErr) { row.classList.add('err'); g._parts.errors += 1; }
   if (duration) row.append(el('span', 'act-time', `${duration < 1 ? '<1' : Math.round(duration)}s`));
@@ -1182,6 +1249,9 @@ function finishRun() {
   if (done) { done.endedAt = Date.now() / 1000; lastRun = done; setTimeout(pollSubagents, 300); }
   if (done?.plan) { done.plan.classList.remove('live'); }
   if (done?.sawPlan && runVisible(done)) refreshPlan(done, 2).then(() => done.plan?.classList.remove('live'));
+  if (done) for (const { row } of done.tools.values()) {
+    if (row.dataset.toolState === 'Running') row.dataset.toolState = 'No result reported';
+  }
   closeGroup(activeRun);
   stopStatus(activeRun?.thinking);
   if (activeRun?.bubble) activeRun.bubble.classList.remove('streaming');

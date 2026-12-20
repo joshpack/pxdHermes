@@ -10,6 +10,14 @@
 <body>
 <div id="bgLayer"></div>
 
+<header id="appToolbar" aria-label="pxd Hermes controls">
+  <button class="ghost" type="button" id="toggleSidebar" aria-controls="sidebar" aria-expanded="true">Hide sidebar</button>
+  <button class="ghost" type="button" id="toolbarNewChat">New chat</button>
+  <span class="toolbar-spacer"></span>
+  <button class="ghost" type="button" id="browserActivity" title="Show Hermes browser activity" aria-expanded="false" aria-controls="toolActivity">Browser <span class="tool-live" hidden></span></button>
+  <button class="ghost" type="button" id="terminalActivity" title="Show Hermes terminal activity" aria-expanded="false" aria-controls="toolActivity">Terminal <span class="tool-live" hidden></span></button>
+</header>
+<div id="workspace">
 <aside id="sidebar">
   <div class="brand"><span class="logo">☤</span> pxd Hermes</div>
   <button id="newChat" class="new-chat"><span>＋</span> New chat</button>
@@ -158,6 +166,12 @@
     </div>
   </div>
 </section>
+<section id="toolActivity" aria-labelledby="toolActivityTitle" hidden>
+  <div class="tool-activity-head"><strong id="toolActivityTitle"></strong><button id="closeToolActivity" type="button" class="ghost">Close</button></div>
+  <p id="toolActivityEmpty" class="hint">No activity in this chat yet.</p>
+  <ul id="toolActivityList"></ul>
+</section>
+</div>
 <script src="vendor/marked.js"></script>
 <script src="vendor/purify.js"></script>
 <script src="vendor/highlight.js"></script>

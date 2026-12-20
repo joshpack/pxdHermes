@@ -36,7 +36,8 @@ test('full chat flow against mock Hermes', async () => {
     });
     const names = events.filter((e) => e.tool !== 'todo_list').map((e) => e.event);
     assert.deepStrictEqual(names, ['run.started', 'message.delta', 'message.delta', 'tool.started', 'tool.completed', 'tool.started', 'tool.completed', 'tool.started',
-      'approval.request', 'approval.responded', 'tool.completed', 'run.completed']);
+      'tool.completed', 'tool.started', 'approval.request', 'approval.responded', 'tool.completed', 'run.completed']);
+    assert.deepStrictEqual(events.filter((e) => e.tool === 'browser_navigate').map((e) => e.event), ['tool.started', 'tool.completed']);
     assert.strictEqual(events.filter((e) => e.tool === 'todo_list' && e.event === 'tool.completed').length, 4);
     assert.ok(events.at(-1).output.startsWith('Done (once).'));
     const stored = (await api.messages(cfg, s.id)).data;

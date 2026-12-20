@@ -55,6 +55,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.text); });
 
     await waitFor("document.querySelector('#conn .txt').textContent === 'Connected'", 'connection');
+    check('app toolbar collapses the sidebar and widens the chat', await js(`(() => {
+      const toggle = document.querySelector('#toggleSidebar');
+      if (!toggle) return false;
+      const chat = document.querySelector('#chat');
+      const before = chat.getBoundingClientRect().width;
+      toggle.click();
+      return toggle.getAttribute('aria-expanded') === 'false' &&
+        document.querySelector('#sidebar').getBoundingClientRect().width === 0 &&
+        chat.getBoundingClientRect().width > before;
+    })()`));
+    await js('location.reload()');
+    await waitFor("document.querySelector('#conn .txt').textContent === 'Connected'", 'connection after reload');
+    check('sidebar choice survives reload and toggle restores navigation', await js(`(() => {
+      const t = document.querySelector('#toggleSidebar');
+      if (!t || t.getAttribute('aria-expanded') !== 'false') return false;
+      t.click();
+      return t.getAttribute('aria-expanded') === 'true' && document.querySelector('#sidebar').getBoundingClientRect().width > 0;
+    })()`));
     check('connection dot is vertically aligned with the status label', await js(`(() => {
       const center = (selector) => { const {top, height} = document.querySelector(selector).getBoundingClientRect(); return top + height / 2; };
       return Math.abs(center('#conn .dot') - center('#conn .txt')) < 1;
@@ -197,7 +215,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("document.querySelector('#chatSearch').value='first'; document.querySelector('#chatSearch').dispatchEvent(new Event('input'))");
     check('chat search filters list', await js("[...document.querySelectorAll('#sessionList li')].filter(l=>!l.hidden).length === 1"));
     await js("document.querySelector('#chatSearch').value=''; document.querySelector('#chatSearch').dispatchEvent(new Event('input'))");
-    check("tool calls grouped in one block", await js("document.querySelectorAll('#messages .activity').length === 1 && document.querySelectorAll('.activity .act-step').length === 3"));
+    check("tool calls grouped in one block", await js("document.querySelectorAll('#messages .activity').length === 1 && document.querySelectorAll('.activity .act-step').length === 4"));
     check("tool step in plain words", await js("document.querySelector('.activity .act-label').textContent === 'Read skill' && document.querySelector('.activity .act-detail').textContent === 'github-pr-workflow'"));
     check("thinking sits under the prompt", true);
     check("reply has model pill", await js("!!document.querySelector('.turn.assistant .model-pill')"));
@@ -216,6 +234,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await waitFor("(document.querySelector('#messages .plan .plan-n')||{}).textContent === '3 of 3 done'", 'plan finished');
     check('plan ends fully ticked and stops animating', await js("(() => { const p=document.querySelector('#messages .plan'); return !p.classList.contains('live') && [...p.querySelectorAll('.plan-item')].every(i=>i.classList.contains('completed')); })()"));
     check('plan updates are not listed as tool steps', await js("![...document.querySelectorAll('.activity .act-label')].some(l=>/plan/i.test(l.textContent))"));
+    check('Browser reports browser calls only', await js(`(() => {
+      const b = document.querySelector('#browserActivity');
+      if (!b) return false;
+      b.click();
+      const list = document.querySelector('#toolActivityList').textContent;
+      return b.getAttribute('aria-expanded') === 'true' && list.includes('Opened a page') && list.includes('Finished') && !list.includes('Ran a command');
+    })()`));
+    check('Terminal reports commands and returns focus on close', await js(`(() => {
+      const b = document.querySelector('#terminalActivity');
+      if (!b) return false;
+      b.click();
+      const list = document.querySelector('#toolActivityList').textContent;
+      const ok = b.getAttribute('aria-expanded') === 'true' && list.includes('Ran a command') && list.includes('Finished') && !list.includes('Opened a page');
+      document.querySelector('#closeToolActivity').click();
+      return ok && document.querySelector('#toolActivity').hidden && document.activeElement === b;
+    })()`));
     check('tool row completed', await js("[...document.querySelectorAll('.activity .act-step')].some(s => s.querySelector('.act-label').textContent === 'Ran a command' && !!s.querySelector('.act-ok'))"));
     await shot('desktop-chat.png');
     await js("openSession(current, 'clean tmp')");

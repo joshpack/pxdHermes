@@ -101,6 +101,8 @@ function start(port = 0, key = 'testkey') {
       ev("tool.started", { tool: "skill_view", preview: "github-pr-workflow", tool_call_id: "c1" });
       await wait(20);
       ev("tool.completed", { tool: "skill_view", duration: 0.2, error: false, preview: "skill text", tool_call_id: "c1" });
+      ev('tool.started', { tool: 'browser_navigate', preview: 'https://example.test', tool_call_id: 'browser-check' });
+      ev('tool.completed', { tool: 'browser_navigate', duration: 1, error: false, tool_call_id: 'browser-check' });
       // Real chat runs carry no subagent.* events (gateway/session_api_turn.py wires only tool start/complete),
       // so a subagent shows up as a delegate_task call plus a child session in the subagent listing.
       await todo('p2', ['completed', 'in_progress', 'pending'], true);
