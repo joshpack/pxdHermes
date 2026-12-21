@@ -37,6 +37,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 
 let cfg = {};
 let current = null;      // selected session id
+let currentTitle = 'New chat';
 let currentSource = null; // where that chat was started (only api_server chats accept messages from this app)
 const SOURCE_NAMES = { telegram: 'Telegram', cron: 'Scheduled job', oneshot: 'One-off run', local: 'Terminal', cli: 'Terminal', discord: 'Discord', slack: 'Slack' };
 const sourceName = (src) => SOURCE_NAMES[src] || src;
@@ -84,6 +85,7 @@ const HERMES_COMMANDS = [
 // ---------- tabs ----------
 // "claude" is the chat page talking to Local Claude. Code that opens the chat ("chat") stays with the agent shown.
 function showTab(name, picked) {
+  closeChatMenu();
   if (name === 'chat' && !picked && backend === 'claude') name = 'claude';
   if (name === 'chat' || name === 'claude') void useBackend(name === 'claude' ? 'claude' : 'hermes');
   const page = name === 'claude' ? 'chat' : name;
@@ -109,7 +111,7 @@ async function useBackend(b) {
   $('input').placeholder = `Message ${t.name}…`;
   sessionLoadRevision += 1;
   current = null; currentSource = null; draftWallpaper = null; $('roNote').hidden = true;
-  $('convTitle').textContent = 'New chat';
+  currentTitle = 'New chat';
   $('messages').replaceChildren(); setWelcome(); renderHandoffs(); void applyBackground();
   $('sessionList').replaceChildren(el('li', 'note', 'Loading chats…'));
   $('subagentList').replaceChildren(el('li', 'sa-empty', 'None running')); $('subagentCount').textContent = '';
@@ -388,10 +390,16 @@ async function checkConn() {
 }
 
 // ---------- sessions ----------
+let chatListRevision = 0;
 async function loadSessions() {
+  const revision = ++chatListRevision;
   const list = $('sessionList');
+  const agent = backend;
   try {
     const res = await H.call('listSessions');
+    if (revision !== chatListRevision || backend !== agent) return;
+    const focusId = focusedChatRow(list)?.dataset.sessionId;
+    closeChatMenu();
     list.replaceChildren();
     for (const s of res.data || []) {
       if (s.hidden) continue;
@@ -400,13 +408,42 @@ async function loadSessions() {
       sessionModels[s.id] = s.model || ''; sessionNames[s.id] = { name, source: s.source };
       if (readOnly(s.source)) li.append(el('span', 'src', sourceName(s.source)));
       if (activeRun?.sessionId === s.id && s.id !== current) li.append(el('span', 'badge on run-badge', activeRun.pendingApproval ? 'needs approval' : 'working'));
+      li.dataset.sessionId = s.id;
       li.dataset.search = `${name} ${s.preview || ''}`.toLowerCase();
       li.title = `${name}\n${s.source || ''} · ${s.message_count ?? 0} messages`;
+      const chat = { id: s.id, name, agent };
+      li.tabIndex = 0;
+      li.setAttribute('aria-haspopup', 'menu');
       li.onclick = () => { showTab('chat'); openSession(s.id, name, s.source); };
+      li.oncontextmenu = (e) => { e.preventDefault(); openChatMenu(chat, li, e.clientX, e.clientY); };
+      li.onkeydown = (e) => {
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+          e.preventDefault();
+          const rect = li.getBoundingClientRect();
+          openChatMenu(chat, li, rect.left, rect.bottom);
+        } else if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault(); li.click();
+        }
+      };
       list.append(li);
     }
     filterChats();
-  } catch (e) { list.replaceChildren(el('li', 'note', 'Could not load chats')); }
+    if (focusId) {
+      const rows = [...list.querySelectorAll('li[data-session-id]:not([hidden])')];
+      (rows.find(row => row.dataset.sessionId === focusId) || $('chatSearch')).focus();
+    }
+  } catch (e) {
+    if (revision !== chatListRevision || backend !== agent) return;
+    const restoreFocus = focusedChatRow(list);
+    closeChatMenu();
+    list.replaceChildren(el('li', 'note', 'Could not load chats'));
+    if (restoreFocus) $('chatSearch').focus();
+  }
+}
+function focusedChatRow(list) {
+  const focused = document.activeElement;
+  const row = chatMenu.contains(focused) ? chatMenuTarget?.row : focused?.closest('li[data-session-id]');
+  return row && list.contains(row) ? row : null;
 }
 function filterChats() {
   const q = $('chatSearch').value.trim().toLowerCase();
@@ -418,18 +455,105 @@ $('chatSearch').onkeydown = (e) => {
   if (e.key === 'Enter') { const li = [...document.querySelectorAll('#sessionList li[data-search]')].find((x) => !x.hidden); if (li) li.click(); }
 };
 
-// Export the open chat as Markdown.
-$('exportBtn').onclick = () => {
-  const parts = [`# ${$('convTitle').textContent}\n`];
-  document.querySelectorAll('#messages .turn').forEach((t) => {
-    const m = t.querySelector('.msg');
-    parts.push(`**${t.classList.contains('user') ? 'You' : agentName()}:**\n\n${m._raw || m.textContent}\n`);
-  });
+// Sidebar actions always use the row that opened the menu, not the visible transcript.
+const chatMenu = $('chatMenu');
+const chatRename = $('chatRename');
+let chatMenuTarget = null;
+let renameTarget = null;
+const deletingChats = new Set();
+const chatKey = (agent, id) => JSON.stringify([agent, id]);
+const chatIsBusy = ({ id, agent }) => deletingChats.has(chatKey(agent, id)) || activeRun?.sessionId === id || (current === id && sending);
+
+function closeChatMenu() {
+  if (chatMenu.hidePopover && chatMenu.matches(':popover-open')) chatMenu.hidePopover();
+}
+function openChatMenu(chat, row, x, y) {
+  closeChatMenu();
+  chatMenuTarget = { ...chat, row };
+  $('chatMenuTitle').textContent = chat.name;
+  $('chatMenuTitle').title = chat.name;
+  chatMenu.querySelector('[data-action=delete]').disabled = chatIsBusy(chat);
+  row.focus({ preventScroll: true });
+  chatMenu.showPopover();
+  const { width, height } = chatMenu.getBoundingClientRect();
+  chatMenu.style.left = `${Math.max(4, Math.min(x, innerWidth - width - 4))}px`;
+  chatMenu.style.top = `${Math.max(4, Math.min(y, innerHeight - height - 4))}px`;
+  chatMenu.querySelector('button').focus({ preventScroll: true });
+}
+chatMenu.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || e.key === 'Tab') {
+    const row = chatMenuTarget?.row;
+    closeChatMenu(); row?.focus({ preventScroll: true });
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); }
+  } else if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+    e.preventDefault();
+    const items = [...chatMenu.querySelectorAll('button:not(:disabled)')];
+    const index = items.indexOf(document.activeElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (index + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+    items[next].focus();
+  }
+});
+window.addEventListener('resize', closeChatMenu);
+window.addEventListener('blur', closeChatMenu);
+document.addEventListener('pointerdown', (e) => { if (!chatMenu.contains(e.target)) closeChatMenu(); });
+chatMenu.addEventListener('click', async (e) => {
+  const action = e.target.closest('button')?.dataset.action;
+  const chat = chatMenuTarget;
+  if (!action || !chatMenu.matches(':popover-open') || !chat || chat.agent !== backend) return;
+  closeChatMenu();
+  chat.row.focus({ preventScroll: true });
+  try {
+    if (action === 'export') await exportChat(chat);
+    if (action === 'rename') {
+      renameTarget = chat;
+      chatRename.returnValue = '';
+      $('chatRenameInput').value = chat.name;
+      chatRename.showModal(); $('chatRenameInput').select();
+    }
+    if (action === 'delete' && !chatIsBusy(chat) && confirm(`Delete “${chat.name}”? This cannot be undone.`)) {
+      const key = chatKey(chat.agent, chat.id);
+      deletingChats.add(key);
+      try { await H.call('deleteSession', chat.id); }
+      finally { deletingChats.delete(key); }
+      if (chat.agent !== backend) return;
+      if (lastChat()?.id === chat.id) rememberChat(null);
+      if (current === chat.id) resetChat($('chat').classList.contains('active'));
+      else loadSessions();
+    }
+  } catch (e) { alert(e.message); }
+});
+$('cancelChatRename').onclick = () => chatRename.close();
+chatRename.addEventListener('close', async () => {
+  const chat = renameTarget;
+  renameTarget = null;
+  if (chat?.agent === backend && (document.activeElement === document.body || document.activeElement === chat.row)) {
+    const row = [...$('sessionList').children].find(row => !row.hidden && row.dataset.sessionId === chat.id);
+    (row || $('chatSearch')).focus({ preventScroll: true });
+  }
+  const title = $('chatRenameInput').value.trim();
+  if (chatRename.returnValue !== 'save' || !chat || chat.agent !== backend || !title || title === chat.name) return;
+  try {
+    await H.call('renameSession', chat.id, title);
+    if (chat.agent !== backend) return;
+    if (current === chat.id) currentTitle = title;
+    if (lastChat()?.id === chat.id) rememberChat({ title });
+    loadSessions();
+  } catch (e) { alert(e.message); }
+});
+
+async function exportChat({ id, name, agent }) {
+  const res = await H.call('messages', id);
+  const parts = [`# ${name}\n`];
+  for (const m of res.data || []) {
+    if (m.role !== 'user' && m.role !== 'assistant') continue;
+    const text = textOf(m.content);
+    if (text) parts.push(`**${m.role === 'user' ? 'You' : BACKEND_TEXT[agent].name}:**\n\n${text}\n`);
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([parts.join('\n')], { type: 'text/markdown' }));
-  a.download = `${$('convTitle').textContent.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80) || 'chat'}.md`;
+  a.download = `${name.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 80).trim() || 'chat'}.md`;
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-};
+}
 
 // Scroll-to-bottom button.
 $('scroller').addEventListener('scroll', () => {
@@ -439,6 +563,7 @@ $('toBottom').onclick = () => { const s = $('scroller'); s.scrollTo({ top: s.scr
 
 // Keyboard shortcuts.
 document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || $('chatRename').open || (chatMenu.hidePopover && chatMenu.matches(':popover-open'))) return;
   const ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); }
   else if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); setSidebar(false); $('chatSearch').focus(); $('chatSearch').select(); }
@@ -450,14 +575,18 @@ document.addEventListener('keydown', (e) => {
 
 function newChat() {
   if (activeRun || sending) return;
+  resetChat();
+}
+function resetChat(reveal = true) {
   sessionLoadRevision += 1;
   draftWallpaper = cfg.bgRandom === true ? randomBackground(effectiveBackground()) : null;
   current = null; currentSource = null; $('roNote').hidden = true; rememberChat(null);
   void applyBackground();
   renderHandoffs();
-  $('convTitle').textContent = 'New chat';
+  currentTitle = 'New chat';
   $('messages').replaceChildren(); setWelcome();
-  showTab('chat'); loadSessions(); $('input').focus();
+  loadSessions();
+  if (reveal) { showTab('chat'); $('input').focus(); }
 }
 
 let sessionModels = {};
@@ -511,7 +640,7 @@ async function openSession(id, title, source) {
   void pollSubagents();
   $('roNote').hidden = !readOnly(currentSource);
   $('roNote').textContent = readOnly(currentSource) ? `This chat came from ${sourceName(currentSource)}, so Hermes keeps it read-only here. Sending a message starts a new chat.` : '';
-  $('convTitle').textContent = title || id;
+  currentTitle = title || id;
   const box = $('messages'); box.replaceChildren();
   loadSessions();
   try {
@@ -1126,25 +1255,6 @@ function addTool(name, preview, isErr, done) {
 }
 
 $('newChat').onclick = newChat;
-$('renameBtn').onclick = () => {
-  if (!current) return;
-  const span = $('convTitle');
-  const inp = el('input'); inp.value = span.textContent;
-  span.replaceWith(inp); inp.focus(); inp.select();
-  let finished = false;
-  const done = async (save) => {
-    if (finished) return; finished = true;
-    const t = inp.value.trim(); inp.replaceWith(span);
-    if (!save || !t || t === span.textContent) return;
-    try { await H.call('renameSession', current, t); span.textContent = t; loadSessions(); } catch (e) { alert(e.message); }
-  };
-  inp.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
-  inp.onblur = () => done(true);
-};
-$('deleteBtn').onclick = async () => {
-  if (!current || !confirm('Delete this chat? This cannot be undone.')) return;
-  try { await H.call('deleteSession', current); newChat(); } catch (e) { alert(e.message); }
-};
 
 // ---------- model picker ----------
 // Turns ids like "openai/gpt-6.2-sol-900k" into "GPT-6.2 Sol 900K".
@@ -1493,7 +1603,7 @@ input.addEventListener('keydown', (e) => {
 $('composer').onsubmit = async (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text || activeRun || sending) return;
+  if (!text || activeRun || sending || deletingChats.has(chatKey(backend, current))) return;
   sending = true;
   const thinking = makeStatus();
   try {
@@ -1508,7 +1618,7 @@ $('composer').onsubmit = async (e) => {
         try { localStorage.setItem(CHAT_WALLPAPER_KEY + s.id, wallpaper); } catch { /* keep it visible for this visit */ }
       }
       void applyBackground();
-      $('convTitle').textContent = text.slice(0, 60);
+      currentTitle = text.slice(0, 60);
       rememberChat({ id: s.id, title: text.slice(0, 60), source: null, runId: null });
     }
     addMsg('user', text);
@@ -1532,7 +1642,7 @@ function setBusy(b) { $('sendBtn').hidden = b; $('stopBtn').hidden = !b; }
 // The event stream dropped but the run may still be going on Hermes: stop drawing it live and follow it
 // like a run left over from a restart, then reload the chat when it ends.
 function lostRun(r) {
-  const title = $('convTitle').textContent; const source = currentSource; const visible = runVisible(r);
+  const title = currentTitle; const source = currentSource; const visible = runVisible(r);
   finishRun();
   rememberChat({ id: r.sessionId, runId: r.runId });
   if (visible && current === r.sessionId) followOrphanRun(r.sessionId, title, source, r.runId);

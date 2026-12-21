@@ -173,6 +173,53 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("document.querySelector('#sessionList li').click()");
     await waitFor("document.querySelectorAll('#messages .msg').length === 2", 'history');
     check('code block rendered as <pre>', await js("!!document.querySelector('#messages .msg.assistant pre')"));
+    const chatMenu = "document.querySelector('#chatMenu')";
+    const firstChat = "document.querySelector('#sessionList li')";
+    check('chat title and actions no longer occupy a header', await js("!document.querySelector('#convTitle, #exportBtn, #renameBtn, #deleteBtn')"));
+    const { x: chatX, y: chatY } = await js(`(() => { const r = ${firstChat}.getBoundingClientRect(); return {x:r.left+18,y:r.top+r.height/2}; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: chatX, y: chatY, button: 'right', clickCount: 1 });
+    check('right-click exposes the chat title and three actions', await js(`!!${chatMenu}?.matches(':popover-open') && [...${chatMenu}.children].map(n=>n.textContent).join('|') === 'First chat|Export|Rename|Delete'`));
+    await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}))");
+    check('Escape dismisses the chat menu and restores row focus', await js(`!!${chatMenu} && !${chatMenu}.matches(':popover-open') && document.activeElement === ${firstChat}`));
+
+    mock.sessions.set('menu-test', { id: 'menu-test', title: 'Other chat', source: 'api_server' });
+    mock.msgs.set('menu-test', [{ role: 'assistant', content: '**Other chat transcript**' }]);
+    await js('loadSessions()');
+    const otherChat = "[...document.querySelectorAll('#sessionList li')].find(row => !row.classList.contains('sel'))";
+    const openOtherMenu = () => js(`(${otherChat}).dispatchEvent(new KeyboardEvent('keydown', {key:'F10', shiftKey:true, bubbles:true, cancelable:true}))`);
+    const chooseChatAction = (action) => js(`${chatMenu}.querySelector('[data-action=${action}]').click()`);
+    const firstStillOpen = () => js(`(${firstChat}).classList.contains('sel') && document.querySelector('#messages .msg.user')?.textContent.includes('hello')`);
+    await openOtherMenu();
+    check('Shift+F10 opens the other chat’s menu without switching chats', await js(`${chatMenu}.matches(':popover-open') && document.querySelector('#chatMenuTitle').textContent === 'Other chat'`) && await firstStillOpen());
+    await js(`(() => {
+      const create = URL.createObjectURL;
+      URL.createObjectURL = (blob) => { window.testExport = blob.text(); return create(blob); };
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download) { window.testExportName = this.download; return; }
+        click.call(this);
+      };
+    })()`);
+    await chooseChatAction('export');
+    await waitFor('!!window.testExportName', 'export download');
+    const exported = await js('window.testExport');
+    check('Export prepares the right-clicked chat as Markdown', await js("window.testExportName === 'Other chat.md'") && exported === '# Other chat\n\n**Hermes:**\n\n**Other chat transcript**\n' && await firstStillOpen());
+    await openOtherMenu();
+    await chooseChatAction('rename');
+    await js("document.querySelector('#chatRenameInput').value = 'Renamed other chat'; document.querySelector('#chatRename button[value=save]').click()");
+    await waitFor(`(${otherChat})?.textContent === 'Renamed other chat'`, 'rename refresh');
+    check('Rename restores focus to the updated row', await js(`document.activeElement === (${otherChat})`));
+    check('Rename applies only to the right-clicked chat', mock.sessions.get('menu-test').title === 'Renamed other chat' && await firstStillOpen());
+    await js('window.confirm = (message) => { window.deletePrompt = message; return false; }');
+    await openOtherMenu();
+    await chooseChatAction('delete');
+    check('Delete names the target and honors cancellation', await js("window.deletePrompt.includes('Renamed other chat')") && mock.sessions.has('menu-test'));
+    await js('window.confirm = () => true');
+    await openOtherMenu();
+    await chooseChatAction('delete');
+    await waitFor(`!(${otherChat})`, 'delete refresh');
+    check('Deleting an unselected row restores focus to chat search', await js("document.activeElement === document.querySelector('#chatSearch')"));
+    check('Delete removes only the right-clicked chat', !mock.sessions.has('menu-test') && await firstStillOpen());
 
     await js("document.getElementById('newChat').click()");
     await sleep(300);

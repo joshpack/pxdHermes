@@ -83,7 +83,7 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
   check('Goat OK after reset', /OK, not at its limit/.test(d.querySelectorAll('#usage .plan-row')[1]?.textContent || ''));
   check('ring returns to Goat when the fallback estimate expires', ring.classList.contains('none') && ring.title.includes('Goat: OK'));
   // reopen last chat
-  check('last chat reopened', d.getElementById('convTitle').textContent === 'Logos' && /Working on it/.test(d.getElementById('messages').textContent));
+  check('last chat reopened', d.querySelector('#sessionList .sel')?.textContent.startsWith('Logos') && /Working on it/.test(d.getElementById('messages').textContent));
   check('shows Hermes still working', /Hermes is still working/.test(d.getElementById('messages').textContent));
   runStatus = 'completed';
   await sleep(3600);

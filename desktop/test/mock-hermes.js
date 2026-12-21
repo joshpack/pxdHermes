@@ -189,7 +189,7 @@ function start(port = 0, key = 'testkey') {
     if (p === '/v1/toolsets') return send(200, [{ name: 'core', label: 'Core', description: 'Files and terminal', enabled: true }]);
     return send(404, { error: { message: `no route ${req.method} ${p}` } });
   });
-  return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok({ server, port: server.address().port, seen, jobs, lastRun })));
+  return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok({ server, port: server.address().port, seen, jobs, lastRun, sessions, msgs })));
 }
 
 module.exports = { start };

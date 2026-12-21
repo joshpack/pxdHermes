@@ -42,11 +42,21 @@
   <div id="conn" class="conn"><span class="dot" aria-hidden="true"></span><span class="txt">Not connected</span><span id="connVersion" class="conn-version"></span></div>
 </aside>
 
+<div id="chatMenu" popover="manual" role="menu" aria-labelledby="chatMenuTitle">
+  <div id="chatMenuTitle"></div>
+  <button type="button" role="menuitem" data-action="export">Export</button>
+  <button type="button" role="menuitem" data-action="rename">Rename</button>
+  <button type="button" role="menuitem" data-action="delete" class="danger">Delete</button>
+</div>
+<dialog id="chatRename" aria-labelledby="chatRenameTitle">
+  <form method="dialog">
+    <label id="chatRenameTitle" for="chatRenameInput">Rename chat</label>
+    <input id="chatRenameInput" required autofocus>
+    <div class="actions"><button type="button" class="ghost" id="cancelChatRename">Cancel</button><button type="submit" value="save">Save</button></div>
+  </form>
+</dialog>
+
 <section id="chat" class="page active">
-  <header id="convHead">
-    <span id="convTitle">New chat</span>
-    <span class="actions"><button id="exportBtn" class="ghost" title="Save this chat as a Markdown file">Export</button><button id="renameBtn" class="ghost">Rename</button><button id="deleteBtn" class="ghost danger">Delete</button></span>
-  </header>
   <div id="scroller">
     <div id="welcome">
       <h1 id="welcomeTitle">What should Hermes work on?</h1>
