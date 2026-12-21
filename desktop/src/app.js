@@ -1,5 +1,37 @@
 'use strict';
-const H = window.hermes;
+// The chat page talks to one agent at a time: Hermes (the Chats tab) or Local Claude (Claude Code on your
+// own machine, through claude-local.js in the main process). Both answer the same calls with the same shapes,
+// so everything the chat does (streaming, tools, approvals, plans, subagents, models, usage) works for both.
+const RAW = window.hermes;
+let backend = 'hermes';
+const BACKEND_KEY = 'pxd.chatBackend';
+const BACKEND_TEXT = {
+  hermes: { name: 'Hermes', place: 'Hermes', title: 'What should Hermes work on?', text: 'Ask anything. Hermes runs on your server and asks before doing anything risky.' },
+  claude: { name: 'Claude', place: 'Local Claude', title: 'What should Claude work on?', text: 'Claude Code runs on your own machine and asks before doing anything risky.' },
+};
+const agentName = () => BACKEND_TEXT[backend].name;
+const CHAT_CALLS = new Set(['health', 'listSessions', 'createSession', 'models', 'listSubagents', 'startRun']);
+const RUN_CALLS = new Set(['getRun', 'stopRun', 'approve']);
+const ID_CALLS = new Set(['messages', 'renameSession', 'deleteSession']);
+const claudeIds = new Set(); // chats and subagents that are Local Claude's, whichever tab is shown
+const isClaudeRun = (id) => typeof id === 'string' && id.startsWith('lc_');
+function callBackend(name, args) {
+  if (RUN_CALLS.has(name)) return isClaudeRun(args[0]) ? 'claude' : 'hermes';
+  if (ID_CALLS.has(name)) return claudeIds.has(args[0]) ? 'claude' : 'hermes';
+  return CHAT_CALLS.has(name) ? backend : 'hermes';
+}
+const H = {
+  ...RAW,
+  call: async (name, ...args) => {
+    if (callBackend(name, args) !== 'claude') return RAW.call(name, ...args);
+    const res = await RAW.claude(name, ...args);
+    if (name === 'createSession' && res?.id) claudeIds.add(res.id);
+    if ((name === 'listSessions' || name === 'listSubagents') && Array.isArray(res?.data)) for (const s of res.data) claudeIds.add(s.id);
+    return res;
+  },
+  stream: (runId) => (isClaudeRun(runId) ? RAW.claudeStream(runId) : RAW.stream(runId)),
+  goatLimit: () => (backend === 'claude' ? null : RAW.goatLimit()),
+};
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
@@ -48,14 +80,47 @@ const HERMES_COMMANDS = [
 ];
 
 // ---------- tabs ----------
-function showTab(name) {
+// "claude" is the chat page talking to Local Claude. Code that opens the chat ("chat") stays with the agent shown.
+function showTab(name, picked) {
+  if (name === 'chat' && !picked && backend === 'claude') name = 'claude';
+  if (name === 'chat' || name === 'claude') void useBackend(name === 'claude' ? 'claude' : 'hermes');
+  const page = name === 'claude' ? 'chat' : name;
   document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
-  document.querySelectorAll('.page').forEach((p) => p.classList.toggle('active', p.id === name));
+  document.querySelectorAll('.page').forEach((p) => p.classList.toggle('active', p.id === page));
   if (name === 'jobs') loadJobs();
   if (name === 'reference') loadReference();
   if (name === 'connections') loadConnections();
 }
-document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab, true)));
+
+// Switch the chat page to the other agent: its own chats, models, plan usage and last open chat.
+let hermesModel = null;
+async function useBackend(b) {
+  if (b === backend) return;
+  if (b === 'claude') { hermesModel = cfg.model || null; cfg.model = cfg.claudeModel || null; }
+  else { cfg.claudeModel = cfg.model || null; cfg.model = hermesModel; }
+  backend = b;
+  try { localStorage.setItem(BACKEND_KEY, b); } catch { /* storage unavailable */ }
+  document.body.dataset.backend = b;
+  const t = BACKEND_TEXT[b];
+  $('welcomeTitle').textContent = t.title; $('welcomeText').textContent = t.text;
+  $('input').placeholder = `Message ${t.name}…`;
+  sessionLoadRevision += 1;
+  current = null; currentSource = null; draftWallpaper = null; $('roNote').hidden = true;
+  $('convTitle').textContent = 'New chat';
+  $('messages').replaceChildren(); setWelcome(); renderHandoffs(); void applyBackground();
+  $('sessionList').replaceChildren(el('li', 'note', 'Loading chats…'));
+  $('subagentList').replaceChildren(el('li', 'sa-empty', 'None running')); $('subagentCount').textContent = '';
+  modelOptions = null; usageRoute = null; usageSelectionRevision += 1; goatLimit = null;
+  $('modelLabel').textContent = modelLabel(); renderUsage(); renderModeControls();
+  const ok = await checkConn();
+  if (backend !== b) return;
+  if (ok) { loadSessions(); loadModels(); reopenLastChat(); void pollSubagents(); }
+  else {
+    $('sessionList').replaceChildren(el('li', 'note', 'Could not load chats'));
+    if (!current) $('messages').append(el('div', 'error', `Could not reach ${t.place}: ${$('conn').title || 'no answer'}. Check Settings → ${t.place}.`));
+  }
+}
 
 // ---------- app toolbar ----------
 const SIDEBAR_KEY = 'pxd.sidebarCollapsed';
@@ -315,7 +380,7 @@ for (const [id, key, def] of [['bgOpacity', 'bgOpacity', 55], ['glass', 'glass',
 // ---------- connection ----------
 async function checkConn() {
   const c = $('conn');
-  try { await H.call('health'); c.className = 'conn ok'; c.querySelector('.txt').textContent = 'Connected'; c.title = cfg.baseUrl || ''; return true; }
+  try { await H.call('health'); c.className = 'conn ok'; c.querySelector('.txt').textContent = backend === 'claude' ? 'Local Claude' : 'Connected'; c.title = (backend === 'claude' ? cfg.claudeHost : cfg.baseUrl) || ''; return true; }
   catch (e) { c.className = 'conn bad'; c.querySelector('.txt').textContent = 'Not connected'; c.title = e.message; return false; }
 }
 
@@ -355,7 +420,7 @@ $('exportBtn').onclick = () => {
   const parts = [`# ${$('convTitle').textContent}\n`];
   document.querySelectorAll('#messages .turn').forEach((t) => {
     const m = t.querySelector('.msg');
-    parts.push(`**${t.classList.contains('user') ? 'You' : 'Hermes'}:**\n\n${m._raw || m.textContent}\n`);
+    parts.push(`**${t.classList.contains('user') ? 'You' : agentName()}:**\n\n${m._raw || m.textContent}\n`);
   });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([parts.join('\n')], { type: 'text/markdown' }));
@@ -398,17 +463,18 @@ let histGroup = null;
 let sessionLoadRevision = 0;
 // ---------- reopen the last chat after a restart (Hermes restarts the app to load a new build) ----------
 const LAST_CHAT_KEY = 'pxd.lastChat';
-function lastChat() { try { const v = JSON.parse(localStorage.getItem(LAST_CHAT_KEY) || 'null'); return v && typeof v.id === 'string' ? v : null; } catch { return null; } }
+const lastChatKey = () => (backend === 'claude' ? `${LAST_CHAT_KEY}.claude` : LAST_CHAT_KEY);
+function lastChat() { try { const v = JSON.parse(localStorage.getItem(lastChatKey()) || 'null'); return v && typeof v.id === 'string' ? v : null; } catch { return null; } }
 function rememberChat(patch) {
   try {
-    if (patch === null) { localStorage.removeItem(LAST_CHAT_KEY); return; }
-    localStorage.setItem(LAST_CHAT_KEY, JSON.stringify({ ...(lastChat() || {}), ...patch }));
+    if (patch === null) { localStorage.removeItem(lastChatKey()); return; }
+    localStorage.setItem(lastChatKey(), JSON.stringify({ ...(lastChat() || {}), ...patch }));
   } catch { /* storage can be unavailable */ }
 }
 const RUN_DONE = /^(completed|complete|succeeded|success|failed|error|cancelled|canceled|stopped|interrupted|expired)$/i;
 // A reply that was still being written when the app closed: show that Hermes is working, then reload the chat.
 async function followOrphanRun(id, title, source, runId) {
-  const status = makeStatus(); status._text.textContent = 'Hermes is still working on this…';
+  const status = makeStatus(); status._text.textContent = `${agentName()} is still working on this…`;
   $('messages').append(status); scroll();
   const until = Date.now() + 45 * 60 * 1000;
   while (Date.now() < until) {
@@ -424,6 +490,7 @@ async function followOrphanRun(id, title, source, runId) {
 async function reopenLastChat() {
   const last = lastChat();
   if (!last || current) return;
+  if (backend === 'claude') claudeIds.add(last.id);
   await openSession(last.id, last.title, last.source);
   if (last.runId) followOrphanRun(last.id, last.title, last.source, last.runId);
 }
@@ -530,7 +597,7 @@ function addMsg(role, text, when, model) {
     edit.onclick = () => { const i = $('input'); i.value = d._raw; i.dispatchEvent(new Event('input')); i.focus(); };
     bar.append(edit);
   } else {
-    const retry = el('button', 'mini', 'Retry'); retry.title = 'Ask Hermes again with the message before this reply';
+    const retry = el('button', 'mini', 'Retry'); retry.title = `Ask ${agentName()} again with the message before this reply`;
     retry.onclick = () => retryFrom(turn); bar.append(retry);
   }
   turn.append(d, bar);
@@ -1137,7 +1204,7 @@ function lockModel(provider, model) {
   const l = learnedLocked(); l[provider] = [...new Set([...(l[provider] || []), model])];
   localStorage.setItem(LOCKED_KEY, JSON.stringify(l));
 }
-const PROVIDER_NAMES = { 'commandcode-anthropic': 'CommandCode · Claude', commandcode: 'CommandCode · open models', 'openai-codex': 'ChatGPT Plus' };
+const PROVIDER_NAMES = { 'claude-code': 'Claude Code', 'commandcode-anthropic': 'CommandCode · Claude', commandcode: 'CommandCode · open models', 'openai-codex': 'ChatGPT Plus' };
 const provName = (p) => PROVIDER_NAMES[p?.slug] || p?.name || '';
 const PROVIDER_ORDER = ['commandcode-anthropic', 'openai-codex', 'commandcode'];
 function availableModels() {
@@ -1279,6 +1346,11 @@ function usageSelection() {
 }
 function planRows() {
   const provs = modelOptions?.providers || [];
+  if (backend === 'claude') {
+    // Claude Code reports the plan's 5-hour and weekly limits with each run.
+    const p = provs.find((x) => x.slug === 'claude-code');
+    return p ? [{ plan: 'claude-code', name: 'Claude plan', windows: (p.usage?.windows || []).filter((w) => typeof w.used_percent === 'number' && w.resets_at) }] : [];
+  }
   const rows = [];
   const codex = provs.find((p) => p.slug === 'openai-codex');
   const cw = (codex?.usage?.windows || []).filter((w) => typeof w.used_percent === 'number' && w.resets_at);
@@ -1381,7 +1453,7 @@ function renderModelMenu() {
 
 function chooseModel(m) {
   const previous = usageSelection();
-  cfg.model = m; H.setCfg({ model: m });
+  cfg.model = m; H.setCfg(backend === 'claude' ? { claudeModel: m } : { model: m });
   if (usageSelection() !== previous) { usageSelectionRevision++; usageRoute = null; }
   $('modelLabel').textContent = modelLabel(); renderUsage(); renderModeControls();
   if (!$('modelMenu').hidden) renderModelMenu(); // stays open so Reasoning and Speed can be set next
@@ -1584,7 +1656,7 @@ H.onRunEvent((runId, ev) => {
 const CHOICE_LABEL = { once: 'Allow once', session: 'Allow for this chat', always: 'Always allow', deny: 'Deny' };
 function showApproval(runId, ev) {
   const box = el('div', 'approval');
-  box.append(el('strong', null, 'Hermes wants approval'));
+  box.append(el('strong', null, `${agentName()} wants approval`));
   if (ev.description) box.append(el('div', null, ev.description));
   if (ev.command) box.append(el('code', null, ev.command));
   const row = el('div');
@@ -2263,7 +2335,8 @@ function platformCard(p) {
 async function loadSettings() {
   cfg = await H.getCfg();
   if (!cfg.bg) cfg.bg = 'neural';
-  for (const k of ['baseUrl', 'apiKey', 'cfClientId', 'cfClientSecret', 'sshHost', 'sshUser', 'sshKey']) $(k).value = cfg[k] || '';
+  for (const k of ['baseUrl', 'apiKey', 'cfClientId', 'cfClientSecret', 'sshHost', 'sshUser', 'sshKey', ...CLAUDE_FIELDS]) $(k).value = cfg[k] || '';
+  hermesModel = cfg.model || null;
   $('fontSize').value = cfg.fontSize ?? 15; $('fontSizeVal').textContent = `${$('fontSize').value}px`;
   $('showTimes').checked = !!cfg.showTimes; applyChatPrefs();
   $('bgMotion').checked = cfg.bgMotion !== false;
@@ -2283,8 +2356,23 @@ $('cfgForm').onsubmit = async (e) => {
   if (ok) { loadSessions(); loadModels(); }
 };
 
+const CLAUDE_FIELDS = ['claudeHost', 'claudeUser', 'claudeKey', 'claudeDir'];
+$('claudeForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const c = {}; for (const k of CLAUDE_FIELDS) c[k] = $(k).value.trim();
+  await H.setCfg(c); Object.assign(cfg, c);
+  $('claudeStatus').textContent = 'Testing…';
+  try {
+    const h = await RAW.claude('health');
+    $('claudeStatus').textContent = `Connected: Claude Code ${h.version}${h.plan ? ` (${h.plan} plan)` : ''}.`;
+    if (backend === 'claude') { checkConn(); loadSessions(); loadModels(); }
+  } catch (err) { $('claudeStatus').textContent = `Could not connect: ${String(err.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`; }
+};
+
 (async () => {
   await loadSettings();
+  let startOn = 'hermes'; try { startOn = localStorage.getItem(BACKEND_KEY) === 'claude' && cfg.claudeHost ? 'claude' : 'hermes'; } catch { /* storage unavailable */ }
+  if (startOn === 'claude') { showTab('claude', true); return; }
   if (cfg.bgRandom === true && !lastChat() && !current && !draftWallpaper) {
     draftWallpaper = randomBackground(effectiveBackground());
     void applyBackground();

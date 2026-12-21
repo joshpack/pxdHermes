@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { api, streamRun } = require('./api');
 const { Connections, withSshDefaults } = require('./connections');
+const { ClaudeLocal } = require('./claude-local');
 const updater = require('./updater');
 const { MIN_SIZE, restoreWindow, trackWindow, canPositionWindow } = require('./window-placement');
 
@@ -13,6 +14,10 @@ const { MIN_SIZE, restoreWindow, trackWindow, canPositionWindow } = require('./w
 const canPosition = canPositionWindow(process.platform, process.env, process.argv.slice(1));
 
 const conns = new Connections();
+const claude = new ClaudeLocal();
+// The calls the chat may make to Local Claude (claude-local.js); the same names as the Hermes ones in api.js.
+const CLAUDE_CALLS = new Set(['health', 'listSessions', 'createSession', 'renameSession', 'deleteSession', 'messages', 'models',
+  'listSubagents', 'startRun', 'getRun', 'stopRun', 'approve']);
 // Test runs get a throwaway profile so they never touch the user's settings, storage or caches.
 if (process.env.PXD_HERMES_TEST_CFG) app.setPath('userData', fs.mkdtempSync(path.join(require('os').tmpdir(), 'pxd-hermes-test-')));
 
@@ -151,6 +156,14 @@ app.whenReady().then(() => {
     if (!api[name]) throw new Error(`unknown call ${name}`);
     return api[name](cfg, ...args);
   });
+  ipcMain.handle('claude', (_e, name, ...args) => {
+    if (!CLAUDE_CALLS.has(name)) throw new Error(`unknown call ${name}`);
+    return claude[name](cfg, ...args);
+  });
+  ipcMain.handle('claude:stream', (e, runId) => {
+    claude.stream(String(runId), (ev) => { if (!e.sender.isDestroyed()) e.sender.send('run:event', runId, ev); });
+    return true;
+  });
   ipcMain.handle('run:stream', (e, runId) => {
     const ctl = new AbortController();
     streams.set(runId, ctl);
@@ -181,7 +194,7 @@ app.whenReady().then(() => {
   ipcMain.handle('update:restart', async () => {
     if (!relaunchPath) return false;
     for (const c of streams.values()) c.abort();
-    await conns.stop();
+    await conns.stop(); await claude.stopAll();
     saveWindowPlacement();
     app.relaunch({ execPath: relaunchPath, args: process.argv.slice(1).filter((a) => !a.startsWith('--remote-debugging-port')) });
     app.exit(0);
@@ -196,4 +209,4 @@ app.whenReady().then(() => {
   createWindow();
 });
 
-app.on('window-all-closed', async () => { for (const c of streams.values()) c.abort(); await conns.stop(); app.quit(); });
+app.on('window-all-closed', async () => { for (const c of streams.values()) c.abort(); await claude.stopAll(); await conns.stop(); app.quit(); });

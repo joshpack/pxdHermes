@@ -30,6 +30,18 @@ To reach it from anywhere, use a Cloudflare Tunnel with a Cloudflare Access appl
 the hostname, a **Service Auth** policy, and a service token. Enter the token's client ID and secret
 in the apps' settings; they send `CF-Access-Client-Id` / `CF-Access-Client-Secret` on every request.
 
+## Local Claude (desktop)
+
+The desktop app's **Local Claude** section is the same chat, talking to [Claude Code](https://code.claude.com)
+on one of your own machines instead of Hermes. Each message runs `claude -p` there over SSH (key sign-in, no
+password); nothing else is installed or left running. It keeps the chat's features: streamed replies, tool
+activity, approvals (`Allow once`, `This chat`, `Always`, `Deny`), the plan checklist, subagents, Stop, the
+model and effort picker, and the plan's 5-hour and weekly usage. Chats are Claude Code's own sessions, so they
+can also be resumed in a terminal on that machine.
+
+The machine needs Claude Code signed in (`claude auth login`) and `python3`. Set its SSH host, user, key and
+work folder in Settings → Local Claude.
+
 ## Desktop (Windows)
 
 ```

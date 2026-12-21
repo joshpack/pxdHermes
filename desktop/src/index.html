@@ -27,6 +27,7 @@
   <button id="newChat" class="new-chat" title="New chat" aria-label="New chat"><span class="ic" aria-hidden="true">＋</span><span class="sidebar-label">New chat</span></button>
   <nav>
     <button data-tab="chat" class="tab active" title="Chats" aria-label="Chats"><span class="ic" aria-hidden="true">💬</span><span class="sidebar-label">Chats</span></button>
+    <button data-tab="claude" class="tab" title="Local Claude" aria-label="Local Claude"><span class="ic" aria-hidden="true">✳</span><span class="sidebar-label">Local Claude</span></button>
     <button data-tab="jobs" class="tab" title="Routines" aria-label="Routines"><span class="ic" aria-hidden="true">⏱</span><span class="sidebar-label">Routines</span></button>
     <button data-tab="connections" class="tab" title="Connections" aria-label="Connections"><span class="ic" aria-hidden="true">🔌</span><span class="sidebar-label">Connections</span></button>
     <button data-tab="reference" class="tab" title="Reference" aria-label="Reference"><span class="ic" aria-hidden="true">📖</span><span class="sidebar-label">Reference</span></button>
@@ -48,8 +49,8 @@
   </header>
   <div id="scroller">
     <div id="welcome">
-      <h1>What should Hermes work on?</h1>
-      <p>Ask anything. Hermes runs on your server and asks before doing anything risky.</p>
+      <h1 id="welcomeTitle">What should Hermes work on?</h1>
+      <p id="welcomeText">Ask anything. Hermes runs on your server and asks before doing anything risky.</p>
     </div>
     <div id="messages"></div>
   </div>
@@ -163,6 +164,14 @@
       <label>SSH key file <small>(optional; your default key is used otherwise)</small><input id="sshKey" placeholder="C:\Users\you\.ssh\id_ed25519"></label>
       <div><button class="primary" type="submit">Save and test</button> <span id="cfgStatus"></span></div>
       <p class="hint">Keys are stored encrypted with Windows' own protection for your account.</p>
+    </form>
+    <h2>Local Claude</h2>
+    <form id="claudeForm" class="card">
+      <p class="hint">Chat with Claude Code on one of your own machines. Each message runs <code>claude</code> there over SSH; nothing extra is installed. Chats are Claude Code's own sessions, so you can also resume them in a terminal there.</p>
+      <div class="row2"><label>SSH host<input id="claudeHost" placeholder="claude.local or an IP address" autocomplete="off"></label><label>SSH user<input id="claudeUser" placeholder="your user name there" autocomplete="off"></label></div>
+      <label>SSH key file <small>(optional; your default key is used otherwise)</small><input id="claudeKey" placeholder="C:\Users\you\.ssh\id_ed25519" autocomplete="off"></label>
+      <label>Folder Claude works in <small>(default: the home folder)</small><input id="claudeDir" placeholder="~" autocomplete="off"></label>
+      <div><button class="primary" type="submit">Save and test</button> <span id="claudeStatus" aria-live="polite"></span></div>
     </form>
     <h2>Updates</h2>
     <div class="card" id="updateCard">
