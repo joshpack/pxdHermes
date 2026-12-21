@@ -1,7 +1,7 @@
 {
   "name": "pxd-hermes",
   "productName": "pxd Hermes",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "description": "Desktop client for a Hermes Agent API server",
   "main": "src/main.js",
   "license": "MIT",

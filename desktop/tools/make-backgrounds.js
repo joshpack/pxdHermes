@@ -99,9 +99,89 @@ function tokens() {
   `<rect width="${W}" height="${H}" fill="url(#bg)"/><g font-family="Consolas, monospace" font-size="18">${t}</g>`);
 }
 
+// 6. Claude's Contours (Local Claude's own background, designed by Claude): a topographic map of a mind at
+// work. Contour lines rise around a few peaks, the ideas being worked on, and each peak holds a small
+// four-point spark. Lines warm from clay to cream as they climb.
+function claudeContours() {
+  seed = 42;
+  const peaks = [];
+  for (let i = 0; i < 6; i++) peaks.push({ x: r(0.1, 0.9) * W, y: r(0.14, 0.86) * H, h: r(0.5, 1), s: r(110, 210) });
+  const waves = [];
+  for (let i = 0; i < 5; i++) waves.push({ fx: r(0.002, 0.006), fy: r(0.002, 0.006), p: r(0, 6.28), a: r(0.04, 0.09) });
+  const field = (x, y) => {
+    let v = 0;
+    for (const k of peaks) v += k.h * Math.exp(-((x - k.x) ** 2 + (y - k.y) ** 2) / (2 * k.s * k.s));
+    for (const w of waves) v += w.a * Math.sin(x * w.fx + w.p) * Math.cos(y * w.fy - w.p);
+    return v;
+  };
+  // Marching squares on a coarse grid, then join the segments into polylines to keep the file small.
+  const step = 12; const cols = Math.ceil(W / step) + 1; const rows = Math.ceil(H / step) + 1;
+  const g = [];
+  for (let j = 0; j < rows; j++) { const row = []; for (let i = 0; i < cols; i++) row.push(field(i * step, j * step)); g.push(row); }
+  // Levels span the field's own range, so every hill gets its rings up to its spark.
+  const all = g.flat(); const levels = 22;
+  const lo = Math.min(...all); const hi = Math.max(...all) + 0.02;
+  const mix = (a, b, t) => Math.round(a + (b - a) * t);
+  let paths = '';
+  for (let L = 1; L <= levels; L++) {
+    const v = lo + (hi - lo) * (L / (levels + 1));
+    const segs = [];
+    const at = (x0, y0, v0, x1, y1, v1) => { const t = (v - v0) / (v1 - v0); return [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]; };
+    for (let j = 0; j < rows - 1; j++) for (let i = 0; i < cols - 1; i++) {
+      const x = i * step; const y = j * step;
+      const a = g[j][i]; const b = g[j][i + 1]; const c = g[j + 1][i + 1]; const d = g[j + 1][i];
+      const pts = [];
+      if ((a < v) !== (b < v)) pts.push(at(x, y, a, x + step, y, b));
+      if ((b < v) !== (c < v)) pts.push(at(x + step, y, b, x + step, y + step, c));
+      if ((c < v) !== (d < v)) pts.push(at(x + step, y + step, c, x, y + step, d));
+      if ((d < v) !== (a < v)) pts.push(at(x, y + step, d, x, y, a));
+      if (pts.length === 2) segs.push(pts);
+      else if (pts.length === 4) { segs.push([pts[0], pts[1]]); segs.push([pts[2], pts[3]]); }
+    }
+    const key = (p) => `${Math.round(p[0] * 4)},${Math.round(p[1] * 4)}`;
+    const ends = new Map();
+    segs.forEach((s, n) => { for (const p of s) { const k = key(p); if (!ends.has(k)) ends.set(k, []); ends.get(k).push(n); } });
+    const used = new Uint8Array(segs.length);
+    let d = '';
+    for (let n = 0; n < segs.length; n++) {
+      if (used[n]) continue;
+      used[n] = 1;
+      const line = [segs[n][0], segs[n][1]];
+      for (const dir of [1, 0]) {
+        for (;;) {
+          const tip = dir ? line[line.length - 1] : line[0];
+          const next = (ends.get(key(tip)) || []).find((m) => !used[m]);
+          if (next === undefined) break;
+          used[next] = 1;
+          const s = segs[next]; const other = key(s[0]) === key(tip) ? s[1] : s[0];
+          if (dir) line.push(other); else line.unshift(other);
+        }
+      }
+      d += `M${line.map((p) => `${Math.round(p[0])} ${Math.round(p[1])}`).join('L')}`;
+    }
+    const t = L / levels;
+    const color = `rgb(${mix(201, 246, t)},${mix(100, 222, t)},${mix(66, 186, t)})`;
+    const major = L % 4 === 0;
+    paths += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${major ? 1.8 : 0.9}" opacity="${f(0.22 + 0.55 * t)}" stroke-linejoin="round"/>`;
+  }
+  // Sparks on the peaks: a soft glow and a slim four-point star.
+  let sparks = '';
+  for (const k of peaks) {
+    const s = 10 + 16 * k.h; const q = s * 0.18;
+    sparks += `<circle cx="${f(k.x)}" cy="${f(k.y)}" r="${f(s * 5)}" fill="url(#glow)" opacity="${f(0.35 + 0.4 * k.h)}"/>`;
+    sparks += `<path d="M${f(k.x)} ${f(k.y - s)}Q${f(k.x + q)} ${f(k.y - q)} ${f(k.x + s)} ${f(k.y)}Q${f(k.x + q)} ${f(k.y + q)} ${f(k.x)} ${f(k.y + s)}Q${f(k.x - q)} ${f(k.y + q)} ${f(k.x - s)} ${f(k.y)}Q${f(k.x - q)} ${f(k.y - q)} ${f(k.x)} ${f(k.y - s)}Z" fill="#fff1dc"/>`;
+  }
+  // Fine dust, like light catching the paper.
+  let dust = '';
+  for (let i = 0; i < 220; i++) dust += `<circle cx="${f(r(0, W))}" cy="${f(r(0, H))}" r="${f(r(0.6, 1.8))}" fill="#f6dcb8" opacity="${f(r(0.08, 0.4))}"/>`;
+  return svg(`<radialGradient id="bg" cx="50%" cy="45%" r="85%"><stop offset="0" stop-color="#241812"/><stop offset="0.6" stop-color="#15100d"/><stop offset="1" stop-color="#0a0807"/></radialGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#f2a66b" stop-opacity="0.55"/><stop offset="0.4" stop-color="#d97757" stop-opacity="0.18"/><stop offset="1" stop-color="#d97757" stop-opacity="0"/></radialGradient>`,
+  `<rect width="${W}" height="${H}" fill="url(#bg)"/>${paths}${dust}${sparks}`);
+}
+
 const out = path.join(__dirname, '..', 'src', 'backgrounds');
 fs.mkdirSync(out, { recursive: true });
-const all = { 'neural.svg': neural, 'circuit.svg': circuit, 'waves.svg': waves, 'constellation.svg': constellation, 'tokens.svg': tokens };
+const all = { 'neural.svg': neural, 'circuit.svg': circuit, 'waves.svg': waves, 'constellation.svg': constellation, 'tokens.svg': tokens, 'claude-contours.svg': claudeContours };
 for (const [name, fn] of Object.entries(all)) {
   const s = fn(); fs.writeFileSync(path.join(out, name), s);
   console.log(name, `${(s.length / 1024).toFixed(0)} KB`);

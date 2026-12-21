@@ -55,6 +55,8 @@ const BACKGROUNDS = [
   { id: 'matrix-rain', name: 'Matrix Rain', file: 'backgrounds/matrix-rain.svg', animated: true },
   { id: 'neural-bloom', name: 'Neural Bloom', file: 'backgrounds/neural-bloom.svg', animated: true },
   { id: 'inference-grid', name: 'Inference Grid', file: 'backgrounds/inference-grid.svg', animated: true },
+  // Designed by Claude for its own chat: Local Claude always shows it (own: never picked at random).
+  { id: 'claude-contours', name: "Claude's Contours", file: 'backgrounds/claude-contours.svg', animated: true, own: true },
 ];
 
 // From `hermes --help` (v1.0.7). These run in a terminal on the Hermes machine.
@@ -118,7 +120,7 @@ async function useBackend(b) {
   if (ok) { loadSessions(); loadModels(); reopenLastChat(); void pollSubagents(); }
   else {
     $('sessionList').replaceChildren(el('li', 'note', 'Could not load chats'));
-    if (!current) $('messages').append(el('div', 'error', `Could not reach ${t.place}: ${$('conn').title || 'no answer'}. Check Settings → ${t.place}.`));
+    if (!current) $('messages').append(el('div', 'error', `Could not reach ${t.place}: ${($('conn').title || 'no answer').replace(/\.$/, '')}. Check Settings → ${t.place}.`));
   }
 }
 
@@ -288,7 +290,7 @@ try { savedAccent = localStorage.getItem(ACCENT_KEY); } catch { /* use the defau
 applyAccent(savedAccent);
 
 const CHAT_WALLPAPER_KEY = 'pxdh.chatWallpaper.';
-const RANDOM_BACKGROUNDS = BACKGROUNDS.filter((b) => b.file);
+const RANDOM_BACKGROUNDS = BACKGROUNDS.filter((b) => b.file && !b.own);
 let draftWallpaper = null;
 let openChatWallpaper = null;
 
@@ -300,6 +302,7 @@ function chatWallpaper(id) {
 }
 
 function effectiveBackground() {
+  if (backend === 'claude') return 'claude-contours';
   return (cfg.bgRandom === true && (current ? openChatWallpaper : draftWallpaper)) || cfg.bg;
 }
 
@@ -381,7 +384,7 @@ for (const [id, key, def] of [['bgOpacity', 'bgOpacity', 55], ['glass', 'glass',
 async function checkConn() {
   const c = $('conn');
   try { await H.call('health'); c.className = 'conn ok'; c.querySelector('.txt').textContent = backend === 'claude' ? 'Local Claude' : 'Connected'; c.title = (backend === 'claude' ? cfg.claudeHost : cfg.baseUrl) || ''; return true; }
-  catch (e) { c.className = 'conn bad'; c.querySelector('.txt').textContent = 'Not connected'; c.title = e.message; return false; }
+  catch (e) { c.className = 'conn bad'; c.querySelector('.txt').textContent = 'Not connected'; c.title = String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); return false; }
 }
 
 // ---------- sessions ----------
