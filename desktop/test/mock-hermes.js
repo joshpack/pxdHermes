@@ -104,7 +104,7 @@ function start(port = 0, key = 'testkey') {
         ev('tool.completed', { tool: 'todo_list', duration: 0, error: false, preview: '', tool_call_id: callId });
         await wait(partialPlan && callId.endsWith('p2') ? 1500 : Number(process.env.MOCK_PLAN_MS || 300));
       };
-      if (!r.planned) msgs.get(r.session_id)?.push({ role: 'user', content: r.input });
+      if (!r.planned) msgs.get(r.session_id)?.push({ role: 'user', content: Array.isArray(r.input) ? r.input.at(-1).content : r.input });
       await todo('p1', ['in_progress', 'pending', 'pending'], false);
       for (const d of ['Let me ', 'check.']) { ev('message.delta', { delta: d }); await wait(20); }
       ev("tool.started", { tool: "skill_view", preview: "github-pr-workflow", tool_call_id: "c1" });

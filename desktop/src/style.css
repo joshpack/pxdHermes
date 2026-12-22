@@ -149,6 +149,14 @@ label { display: flex; flex-direction: column; gap: 5px; color: var(--dim); font
 #handoffRows [data-state="failed"] .handoff-state { color: var(--danger); }
 #handoffRows [data-state="done"] .handoff-state { color: var(--ok); }
 #composer textarea { border: none; background: transparent; padding: 4px 0; resize: none; max-height: 240px; font-size: 15px; }
+.image-attachments, .message-images { display: flex; flex-wrap: wrap; gap: 8px; }
+.image-attachments { margin: 0 0 6px; }
+.image-attachment { position: relative; }
+.image-attachment img { display: block; width: 64px; height: 56px; object-fit: contain; border: 1px solid var(--line2); border-radius: 8px; }
+.image-attachment .remove-image { position: absolute; top: 2px; right: 2px; padding: 0; width: 22px; height: 22px; border-radius: 50%; background: #202124; color: white; line-height: 1; }
+.image-notice { margin: 2px 0 6px; font-size: 12px; }
+.message-images { margin: 4px 0; }
+.message-images img { display: block; max-width: min(280px, 100%); max-height: 220px; object-fit: contain; border-radius: 8px; }
 .bar { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .spacer { flex: 1; }
 .send { width: 32px; height: 32px; padding: 0; border-radius: 9px; background: var(--accent); border: 1px solid rgba(255,255,255,.25); color: var(--on-accent); font-size: 17px; font-weight: 700; }

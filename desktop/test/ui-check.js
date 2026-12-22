@@ -54,7 +54,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cdp('Runtime.enable');
     ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.text); });
 
-    await waitFor("document.querySelector('#conn .txt').textContent === 'Connected'", 'connection');
+    await waitFor("document.querySelector('#conn .txt')?.textContent === 'Connected'", 'connection');
     check('chrome has the shipped app icon and seven accessible icon-only buttons', await js(`(() => {
       const bar = document.querySelector('#appToolbar');
       const image = bar.querySelector('img');
@@ -538,6 +538,61 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("document.querySelector('nav [data-tab=chat]').click()");
     await waitFor("bgLayer.dataset.scene !== 'claude-contours'", 'Hermes background back');
     check('Chats goes back to its own background', await js("bgLayer.dataset.scene + '|' + bgLayer.style.backgroundImage") === hermesScene);
+    const png = await js(`(() => {
+      const canvas = document.createElement('canvas'); canvas.width = 3; canvas.height = 3;
+      canvas.getContext('2d').fillRect(0, 0, 3, 3); return canvas.toDataURL();
+    })()`);
+    const pasteImage = `(() => {
+      const data = new DataTransfer();
+      data.items.add(new File([Uint8Array.from(atob(${JSON.stringify(png.split(',')[1])}), c => c.charCodeAt(0))], 'fixture.png', { type: 'image/png' }));
+      document.querySelector('#input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`;
+    await js("document.querySelector('#newChat').click(); document.querySelector('#input').value = ''");
+    if (process.env.PXD_TEST_NATIVE_CLIPBOARD === '1') {
+      const script = path.join(profile, 'clipboard.cjs');
+      fs.writeFileSync(script, `const { app, clipboard, nativeImage } = require('electron');
+        app.whenReady().then(() => { clipboard.writeImage(nativeImage.createFromDataURL(${JSON.stringify(png)}));
+          console.log('ready'); setInterval(() => {}, 1000); });`);
+      const owner = spawn(electron, [script, `--user-data-dir=${profile}-clipboard`], { stdio: ['ignore', 'pipe', 'ignore'] });
+      try {
+        await Promise.race([new Promise((resolve, reject) => {
+          owner.once('error', reject); owner.once('exit', () => reject(new Error('Clipboard fixture exited')));
+          owner.stdout.once('data', resolve);
+        }), sleep(5000).then(() => { throw new Error('Clipboard fixture timed out'); })]);
+        await js("document.querySelector('#input').focus()");
+        const key = { key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, modifiers: 2 };
+        await cdp('Input.dispatchKeyEvent', { ...key, type: 'keyDown' });
+        await cdp('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+        await waitFor("document.querySelector('#imageAttachments img')?.naturalWidth === 3", 'real OS clipboard Ctrl+V');
+        check('real OS clipboard image pastes with Ctrl+V', true);
+        await js("document.querySelector('#imageAttachments button').click()");
+      } finally { owner.kill(); }
+    }
+    await js(pasteImage);
+    await waitFor("document.querySelector('#imageAttachments img')?.naturalWidth === 3", 'pasted image preview');
+    await js("document.querySelector('#imageAttachments button').click()");
+    check('pasted image can be removed before sending', await js("!document.querySelector('#imageAttachments img')"));
+    await js(pasteImage);
+    await waitFor("document.querySelector('#imageAttachments img')?.naturalWidth === 3", 'second pasted image');
+    await js("document.querySelector('#newChat').click()");
+    check('clipboard images do not carry over to another chat', await js("!document.querySelector('#imageAttachments img')"));
+    await js(pasteImage);
+    await waitFor("document.querySelector('#imageAttachments img')?.naturalWidth === 3", 'image-only draft');
+    await js("document.querySelector('#composer').requestSubmit()");
+    await waitFor("!!activeRun || !!document.querySelector('#messages .turn.user img')", 'image-only send');
+    await waitFor("!!activeRun || !sending", 'image run accepted');
+    const content = mock.lastRun.body.input?.[0]?.content;
+    check('an image-only turn sends the exact PNG as a vision attachment',
+      mock.lastRun.body.input?.[0]?.role === 'user' && content?.some(p => p.type === 'image_url' && p.image_url?.url === png));
+    check('sent image appears in the transcript and clears from the composer',
+      await js("!!document.querySelector('#messages .turn.user img') && !document.querySelector('#imageAttachments img')"));
+    await waitFor("!activeRun || !!document.querySelector('#messages .approval')", 'image run approval or completion');
+    await js("[...document.querySelectorAll('.approval button')].find(b => b.textContent === 'Allow once')?.click()");
+    await waitFor('!activeRun', 'image run completed');
+    await js('openSession(current, currentTitle, currentSource)');
+    await waitFor("document.querySelector('#messages .turn.user img')?.naturalWidth === 3", 'attached image in reopened history');
+    await js("[...document.querySelectorAll('#messages .turn.user button')].find(b => b.textContent === 'Edit').click()");
+    await waitFor("document.querySelector('#imageAttachments img')?.naturalWidth === 3", 'attached image restored by Edit');
     check('no page errors', errors.length === 0);
     if (errors.length) results.push(...errors);
     const exitedByClose = new Promise((resolve) => app.once('exit', (code) => resolve(code === 0)));

@@ -85,6 +85,7 @@ const HERMES_COMMANDS = [
 // ---------- tabs ----------
 // "claude" is the chat page talking to Local Claude. Code that opens the chat ("chat") stays with the agent shown.
 function showTab(name, picked) {
+  if (sending && (name === 'claude' || name === 'chat') && backend !== (name === 'claude' ? 'claude' : 'hermes')) return;
   closeChatMenu();
   if (name === 'chat' && !picked && backend === 'claude') name = 'claude';
   if (name === 'chat' || name === 'claude') void useBackend(name === 'claude' ? 'claude' : 'hermes');
@@ -100,7 +101,8 @@ document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () 
 // Switch the chat page to the other agent: its own chats, models, plan usage and last open chat.
 let hermesModel = null;
 async function useBackend(b) {
-  if (b === backend) return;
+  if (b === backend || sending) return;
+  clearImageDraft();
   if (b === 'claude') { hermesModel = cfg.model || null; cfg.model = cfg.claudeModel || null; }
   else { cfg.claudeModel = cfg.model || null; cfg.model = hermesModel; }
   backend = b;
@@ -578,6 +580,7 @@ function newChat() {
   resetChat();
 }
 function resetChat(reveal = true) {
+  clearImageDraft();
   sessionLoadRevision += 1;
   draftWallpaper = cfg.bgRandom === true ? randomBackground(effectiveBackground()) : null;
   current = null; currentSource = null; $('roNote').hidden = true; rememberChat(null);
@@ -628,6 +631,8 @@ async function reopenLastChat() {
 }
 
 async function openSession(id, title, source) {
+  if (sending) return;
+  if (id !== current) clearImageDraft();
   const revision = ++sessionLoadRevision;
   histGroup = null;
   rememberChat({ id, title: title || id, source: source || null, runId: lastChat()?.id === id ? lastChat().runId || null : null });
@@ -660,7 +665,8 @@ async function openSession(id, title, source) {
       }
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const t = textOf(m.content);
-      if (t) addMsg(m.role, t, m.timestamp, m.role === 'assistant' ? (m.model || sessionModel) : undefined);
+      const images = m.role === 'user' ? messageImages(m.content) : [];
+      if (t || images.length) addMsg(m.role, t, m.timestamp, m.role === 'assistant' ? (m.model || sessionModel) : undefined, images);
       if ((m.tool_calls || []).some((tc) => !TODO_TOOLS.has(tc.function?.name || tc.name))) {
         const g = histGroup && histGroup.isConnected && histGroup === $('messages').lastElementChild ? histGroup : (histGroup = activityGroup(null));
         g._parts.history = true; g._parts.done = true;
@@ -713,10 +719,16 @@ function replyModelPill(model, usage) {
   return pill;
 }
 
-function addMsg(role, text, when, model) {
+function addMsg(role, text, when, model, images = []) {
   const turn = el('div', `turn ${role}`);
   const d = el('div', `msg ${role}`);
   if (role === 'assistant') renderMarkdown(d, text); else { renderText(d, text); d._raw = String(text || ''); }
+  if (images.length) {
+    d._images = images;
+    const strip = el('div', 'message-images');
+    images.forEach((url, i) => strip.append(imagePreview(url, `Attached image ${i + 1}`)));
+    d.append(strip);
+  }
   const bar = el('div', 'msg-bar');
   const t = when ? new Date(typeof when === 'number' ? when * 1000 : when) : new Date();
   bar.append(el('span', 'msg-time', t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })));
@@ -726,7 +738,7 @@ function addMsg(role, text, when, model) {
   copy.onclick = () => copyText(d._raw, copy); bar.append(copy);
   if (role === 'user') {
     const edit = el('button', 'mini', 'Edit'); edit.title = 'Put this message back in the input box';
-    edit.onclick = () => { const i = $('input'); i.value = d._raw; i.dispatchEvent(new Event('input')); i.focus(); };
+    edit.onclick = () => { if (!sending) loadMessageDraft(d); };
     bar.append(edit);
   } else {
     const retry = el('button', 'mini', 'Retry'); retry.title = `Ask ${agentName()} again with the message before this reply`;
@@ -737,12 +749,12 @@ function addMsg(role, text, when, model) {
 }
 
 function retryFrom(turn) {
-  if (activeRun) return;
+  if (activeRun || sending) return;
   let p = turn.previousElementSibling;
   while (p && !p.classList.contains('user')) p = p.previousElementSibling;
-  const text = p?.querySelector('.msg')?._raw;
-  if (!text) return;
-  $('input').value = text; $('composer').requestSubmit();
+  const message = p?.querySelector('.msg');
+  if (!message?._raw && !message?._images?.length) return;
+  loadMessageDraft(message); $('composer').requestSubmit();
 }
 
 // ---------- plan: Hermes's todo_list shown as a live checklist ----------
@@ -1591,6 +1603,78 @@ $('modelMenu').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.
 
 // ---------- sending and streaming ----------
 const input = $('input');
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const MAX_IMAGES = 4;
+// Keep the encoded images well below the gateway's 10 MB JSON request limit.
+const IMAGE_BUDGET = 7_000_000;
+let draftImages = [];
+let imageRead = null;
+const localImage = (url) => typeof url === 'string' && /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(url);
+function messageImages(content) {
+  if (!Array.isArray(content)) return [];
+  const urls = [];
+  let total = 0;
+  for (const p of content) {
+    const url = p?.type === 'image_url' ? p.image_url?.url : null;
+    if (typeof url !== 'string' || total + url.length > IMAGE_BUDGET || !localImage(url)) continue;
+    urls.push(url); total += url.length;
+    if (urls.length === MAX_IMAGES) break;
+  }
+  return urls;
+}
+function imagePreview(url, label) {
+  const img = el('img'); img.alt = label; img.src = url; return img;
+}
+function imageNotice(text = '') {
+  const note = $('imageNotice'); note.textContent = text; note.hidden = !text;
+}
+function renderImageDraft() {
+  const strip = $('imageAttachments');
+  strip.replaceChildren(); strip.hidden = !draftImages.length;
+  draftImages.forEach((url, i) => {
+    const item = el('div', 'image-attachment');
+    const remove = el('button', 'remove-image', '×'); remove.type = 'button';
+    remove.setAttribute('aria-label', `Remove attached image ${i + 1}`);
+    remove.onclick = () => {
+      if (sending) return;
+      draftImages.splice(i, 1); imageNotice(); renderImageDraft(); input.focus();
+    };
+    item.append(imagePreview(url, `Attached image ${i + 1}`), remove); strip.append(item);
+  });
+}
+function clearImageDraft() {
+  imageRead = null; draftImages = []; imageNotice(); renderImageDraft();
+}
+function loadMessageDraft(message) {
+  clearImageDraft(); draftImages = [...(message._images || [])]; renderImageDraft();
+  input.value = message._raw; input.dispatchEvent(new Event('input')); input.focus();
+}
+input.addEventListener('paste', async (e) => {
+  const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'));
+  if (!files.length) return; // Native text paste, including copied URLs, is unchanged.
+  e.preventDefault();
+  if (backend !== 'hermes') return imageNotice('Image paste is available in Hermes chats, not Local Claude.');
+  if (sending || imageRead) return imageNotice('Wait for the current message or image to finish.');
+  const bytes = files.reduce((sum, f) => sum + 4 * Math.ceil(f.size / 3) + 32, 0);
+  if (files.some(f => !IMAGE_TYPES.has(f.type) || !f.size)) return imageNotice('Paste a PNG, JPEG, WebP, or GIF image.');
+  if (draftImages.length + files.length > MAX_IMAGES) return imageNotice('Attach up to four images per message.');
+  if (bytes + draftImages.reduce((sum, url) => sum + url.length, 0) > IMAGE_BUDGET) return imageNotice('These images are too large. Try a smaller screenshot.');
+  const read = {};
+  imageRead = read; imageNotice();
+  try {
+    const urls = await Promise.all(files.map(f => new Promise((resolve, reject) => {
+      const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject;
+      reader.readAsDataURL(f);
+    })));
+    if (imageRead !== read) return;
+    if (!urls.every(localImage)) throw new Error('Invalid image');
+    const previews = urls.map(url => imagePreview(url, ''));
+    await Promise.all(previews.map(img => img.decode()));
+    if (imageRead !== read) return;
+    draftImages.push(...urls); renderImageDraft(); imageNotice();
+  } catch { if (imageRead === read) imageNotice('Could not read the pasted image.'); }
+  finally { if (imageRead === read) imageRead = null; }
+});
 input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 240)}px`; });
 input.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('composer').requestSubmit(); }
@@ -1603,7 +1687,13 @@ input.addEventListener('keydown', (e) => {
 $('composer').onsubmit = async (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text || activeRun || sending || deletingChats.has(chatKey(backend, current))) return;
+  const images = draftImages.slice();
+  if ((!text && !images.length) || imageRead || activeRun || sending || deletingChats.has(chatKey(backend, current))) return;
+  if (images.length && backend !== 'hermes') return imageNotice('Image paste is available in Hermes chats, not Local Claude.');
+  const payload = images.length ? [{ role: 'user', content: [
+    ...(text ? [{ type: 'text', text }] : []),
+    ...images.map(url => ({ type: 'image_url', image_url: { url } })),
+  ] }] : text;
   sending = true;
   const thinking = makeStatus();
   try {
@@ -1618,16 +1708,22 @@ $('composer').onsubmit = async (e) => {
         try { localStorage.setItem(CHAT_WALLPAPER_KEY + s.id, wallpaper); } catch { /* keep it visible for this visit */ }
       }
       void applyBackground();
-      currentTitle = text.slice(0, 60);
-      rememberChat({ id: s.id, title: text.slice(0, 60), source: null, runId: null });
+      currentTitle = text.slice(0, 60) || 'Image';
+      rememberChat({ id: s.id, title: currentTitle, source: null, runId: null });
     }
-    addMsg('user', text);
+    if (!images.length) addMsg('user', text);
     $('messages').append(thinking); scroll();
-    input.value = ''; input.style.height = 'auto';
+    if (!images.length) { input.value = ''; input.style.height = 'auto'; }
     const sessionId = current;
     const selectionRevision = usageSelectionRevision;
     const requested = cfg.model || null;
-    const run = await H.call('startRun', sessionId, text, requested, runModelOptions(), RUN_INSTRUCTIONS);
+    const run = await H.call('startRun', sessionId, payload, requested, runModelOptions(), RUN_INSTRUCTIONS);
+    if (images.length) {
+      addMsg('user', text, undefined, undefined, images);
+      $('messages').append(thinking);
+      if (input.value.trim() === text) { input.value = ''; input.style.height = 'auto'; }
+      clearImageDraft();
+    }
     rememberChat({ id: sessionId, runId: run.run_id });
     activeRun = { runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, requestedModel: requested?.model || '', model: requested?.model || modelOptions?.model || '' };
     sending = false;
