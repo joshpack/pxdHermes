@@ -23,11 +23,19 @@
     "appId": "com.pxdtek.hermes",
     "productName": "pxd Hermes",
     "files": [
-      "src/**"
+      "src/**",
+      "!**/node_modules/onnxruntime-web/**"
     ],
     "win": {
       "target": "nsis",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "files": [
+        "src/**",
+        "!**/node_modules/onnxruntime-web/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -49,8 +57,19 @@
           "Name": "pxd Hermes",
           "StartupWMClass": "pxd-hermes"
         }
-      }
-    }
+      },
+      "files": [
+        "src/**",
+        "!**/node_modules/onnxruntime-web/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/**",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**/*cuda*",
+        "!**/node_modules/onnxruntime-node/bin/napi-v6/linux/**/*tensorrt*"
+      ]
+    },
+    "asarUnpack": [
+      "**/node_modules/onnxruntime-node/bin/**"
+    ]
   },
   "homepage": "https://github.com/joshpack/pxdHermes",
   "author": {
@@ -61,5 +80,11 @@
     "type": "git",
     "url": "https://github.com/joshpack/pxdHermes.git"
   },
-  "desktopName": "pxd-hermes.desktop"
+  "desktopName": "pxd-hermes.desktop",
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2"
+  },
+  "overrides": {
+    "sharp": "file:stubs/sharp"
+  }
 }

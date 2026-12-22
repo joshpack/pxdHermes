@@ -32,7 +32,7 @@ const names = () => [...w.document.querySelectorAll('#connBody .tile-name')].map
 const tile = (n) => [...w.document.querySelectorAll('#connBody .tile')].find((t) => t.querySelector('.tile-name').textContent === n);
 (async () => {
   const errs = []; w.addEventListener('error', (e) => errs.push(e.message));
-  try { w.eval(fs.readFileSync(path.join(src, 'logos.js'), 'utf8').replace('"use strict";','').replace('const LOGOS','var LOGOS').replace(/if \(typeof module[^\n]*/, '')); w.eval(fs.readFileSync(path.join(src, 'app.js'), 'utf8')); } catch (e) { errs.push(e.message); }
+  try { w.eval(fs.readFileSync(path.join(src, 'logos.js'), 'utf8').replace('"use strict";','').replace('const LOGOS','var LOGOS').replace(/if \(typeof module[^\n]*/, '')); w.eval(fs.readFileSync(path.join(src, 'allow-all.js'), 'utf8')); w.eval(fs.readFileSync(path.join(src, 'app.js'), 'utf8')); } catch (e) { errs.push(e.message); }
   await sleep(300);
   const dot = w.document.querySelector('#conn .dot');
   check('sidebar dot has no vertical offset', parseFloat(w.getComputedStyle(dot).marginTop) === 0);

@@ -8,6 +8,7 @@ const { api, streamRun } = require('./api');
 const { Connections, withSshDefaults } = require('./connections');
 const { ClaudeLocal } = require('./claude-local');
 const updater = require('./updater');
+const { Voice } = require('./voice');
 const { MIN_SIZE, restoreWindow, trackWindow, canPositionWindow } = require('./window-placement');
 
 // Native Wayland leaves global window positioning to the compositor.
@@ -117,6 +118,24 @@ app.whenReady().then(() => {
       saveCfg(cfg);
     } finally { fs.rmSync(process.env.PXD_HERMES_IMPORT, { force: true }); }
   }
+  // Voice to text: the page sends 16 kHz mono samples; Whisper runs here (voice.js). Tests use a stand-in model so
+  // they exercise the same checks without downloading anything.
+  let voice = null;
+  const getVoice = () => {
+    if (voice) return voice;
+    const onProgress = (p) => { if (win && !win.isDestroyed()) win.webContents.send('voice:progress', p); };
+    if (process.env.PXD_HERMES_TEST_CFG) {
+      const loadLib = async () => ({ env: {}, pipeline: async () => async (samples) => ({ text: `heard ${(samples.length / 16000).toFixed(1)} seconds` }) });
+      voice = new Voice({ cacheDir: app.getPath('userData'), loadLib, onProgress });
+    } else {
+      voice = new Voice({ cacheDir: path.join(app.getPath('userData'), 'voice-models'), threads: Math.max(1, Math.min(4, require('os').cpus().length - 1)), onProgress });
+    }
+    return voice;
+  };
+  ipcMain.handle('voice:transcribe', async (e, data) => {
+    if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return { error: 'Not allowed.' };
+    try { return await getVoice().transcribe(data); } catch (err) { return { error: err.message || 'Voice to text failed.' }; }
+  });
   ipcMain.handle('cfg:get', () => ({ ...withSshDefaults(cfg), secretsNotSaved, apiKey: cfg.apiKey ? '••••' : '', cfClientSecret: cfg.cfClientSecret ? '••••' : '' }));
   ipcMain.handle('cfg:set', (_e, next) => {
     for (const k of SECRET_KEYS) if (next[k] === '••••') next[k] = cfg[k];

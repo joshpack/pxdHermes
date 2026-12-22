@@ -36,6 +36,7 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 let cfg = {};
+let draftAllowAll = false; // "Allow all" switched on before a new chat has an id
 let current = null;      // selected session id
 let currentTitle = 'New chat';
 let currentSource = null; // where that chat was started (only api_server chats accept messages from this app)
@@ -113,6 +114,7 @@ async function useBackend(b) {
   $('input').placeholder = `Message ${t.name}…`;
   sessionLoadRevision += 1;
   current = null; currentSource = null; draftWallpaper = null; $('roNote').hidden = true;
+  draftAllowAll = false; syncAllowAll();
   currentTitle = 'New chat';
   $('messages').replaceChildren(); setWelcome(); renderHandoffs(); void applyBackground();
   $('sessionList').replaceChildren(el('li', 'note', 'Loading chats…'));
@@ -571,6 +573,7 @@ document.addEventListener('keydown', (e) => {
   else if (ctrl && e.key.toLowerCase() === 'k') { e.preventDefault(); setSidebar(false); $('chatSearch').focus(); $('chatSearch').select(); }
   else if (ctrl && e.key === ',') { e.preventDefault(); showTab('settings'); }
   else if (ctrl && e.key.toLowerCase() === 'l') { e.preventDefault(); showTab('chat'); $('input').focus(); }
+  else if (e.key === 'Escape' && voiceRec) { e.preventDefault(); cancelVoice(); }
   else if (e.key === 'Escape' && activityMode) { e.preventDefault(); showToolActivity(null, true); }
   else if (e.key === 'Escape' && activeRun && $('modelMenu').hidden) { $('stopBtn').click(); }
 });
@@ -584,6 +587,7 @@ function resetChat(reveal = true) {
   sessionLoadRevision += 1;
   draftWallpaper = cfg.bgRandom === true ? randomBackground(effectiveBackground()) : null;
   current = null; currentSource = null; $('roNote').hidden = true; rememberChat(null);
+  draftAllowAll = false; syncAllowAll();
   void applyBackground();
   renderHandoffs();
   currentTitle = 'New chat';
@@ -638,6 +642,7 @@ async function openSession(id, title, source) {
   rememberChat({ id, title: title || id, source: source || null, runId: lastChat()?.id === id ? lastChat().runId || null : null });
   const sessionModel = sessionModels[id] || '';
   current = id; currentSource = source || null;
+  syncAllowAll();
   openChatWallpaper = chatWallpaper(id);
   draftWallpaper = null;
   void applyBackground();
@@ -1684,8 +1689,90 @@ input.addEventListener('keydown', (e) => {
   }
 });
 
+// ---------- voice to text ----------
+// The mic button records, and the app turns the audio into text with a Whisper model that runs on this computer
+// (voice.js in the main process; Hermes's own API has no speech-to-text). The words are typed into the message box at
+// the cursor. Nothing is sent until you press Send.
+const MIC_LIMIT_S = 290;
+let voiceRec = null;   // the recording in progress
+let voiceBusy = false; // audio is being turned into text
+function voiceNotice(text = '') { const n = $('voiceNotice'); n.textContent = text; n.hidden = !text; }
+function setMic(state) { // 'idle' | 'recording' | 'working'
+  const b = $('micBtn');
+  b.classList.toggle('rec', state === 'recording'); b.classList.toggle('busy', state === 'working');
+  b.disabled = state === 'working'; b.setAttribute('aria-pressed', String(state === 'recording'));
+  b.title = state === 'recording' ? 'Stop, and turn what you said into text (Esc cancels)' : state === 'working' ? 'Turning your voice into text…' : 'Dictate: speak, and your words are typed for you';
+}
+function micError(err) {
+  const n = err?.name;
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'The microphone is blocked. Allow it in Windows Settings › Privacy & security › Microphone.';
+  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No microphone was found.';
+  if (n === 'NotReadableError') return 'The microphone is being used by another app.';
+  return `Could not use the microphone: ${err?.message || n || 'unknown error'}`;
+}
+async function startVoice() {
+  if (voiceRec || voiceBusy) return;
+  voiceNotice('');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
+  catch (err) { voiceNotice(micError(err)); return; }
+  let recorder;
+  try { recorder = new MediaRecorder(stream); } catch { stream.getTracks().forEach((t) => t.stop()); voiceNotice('This computer cannot record audio here.'); return; }
+  const rec = { recorder, stream, chunks: [], startedAt: Date.now(), cancelled: false, tick: null };
+  recorder.ondataavailable = (e) => { if (e.data?.size) rec.chunks.push(e.data); };
+  recorder.onstop = () => { void finishVoice(rec); };
+  voiceRec = rec; recorder.start(); setMic('recording');
+  const show = () => {
+    const s = Math.floor((Date.now() - rec.startedAt) / 1000);
+    voiceNotice(`Listening… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}. Click the mic to finish, or press Esc to cancel.`);
+    if (s >= MIC_LIMIT_S) stopVoice();
+  };
+  show(); rec.tick = setInterval(show, 500);
+}
+function stopVoice() { if (voiceRec && voiceRec.recorder.state !== 'inactive') voiceRec.recorder.stop(); }
+function cancelVoice() { if (!voiceRec) return; voiceRec.cancelled = true; stopVoice(); }
+// Whisper wants 16 kHz mono; the audio context resamples while decoding, and the channels are averaged.
+async function toSixteenKMono(blob) {
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  try {
+    const audio = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const out = new Float32Array(audio.length);
+    for (let c = 0; c < audio.numberOfChannels; c++) { const d = audio.getChannelData(c); for (let i = 0; i < out.length; i++) out[i] += d[i] / audio.numberOfChannels; }
+    return out;
+  } finally { void ctx.close(); }
+}
+function insertDictation(text) {
+  const start = input.selectionStart ?? input.value.length; const end = input.selectionEnd ?? start;
+  const before = input.value.slice(0, start); const after = input.value.slice(end);
+  const lead = before && !/\s$/.test(before) ? ' ' : '';
+  input.value = before + lead + text + after;
+  const caret = (before + lead + text).length;
+  input.setSelectionRange(caret, caret); input.focus();
+  input.dispatchEvent(new Event('input'));
+}
+async function finishVoice(rec) {
+  clearInterval(rec.tick); rec.stream.getTracks().forEach((t) => t.stop());
+  if (voiceRec === rec) voiceRec = null;
+  if (rec.cancelled || !rec.chunks.length) { setMic('idle'); voiceNotice(''); return; }
+  voiceBusy = true; setMic('working'); voiceNotice('Turning your voice into text…');
+  try {
+    const samples = await toSixteenKMono(new Blob(rec.chunks, { type: rec.recorder.mimeType }));
+    const r = await H.transcribe(samples.buffer);
+    if (r?.error) voiceNotice(r.error);
+    else if (r?.text) { insertDictation(r.text); voiceNotice(''); }
+    else voiceNotice(r?.reason === 'short' ? 'That was too short. Click the mic, speak, then click it again.' : "I didn't hear any words. Check that the right microphone is selected, then try again.");
+  } catch (err) { voiceNotice(`Voice to text failed: ${err.message}`); }
+  finally { voiceBusy = false; setMic('idle'); }
+}
+$('micBtn').onclick = () => { if (voiceRec) stopVoice(); else void startVoice(); };
+H.onVoiceProgress?.((p) => {
+  if (!voiceBusy) return;
+  voiceNotice(p.phase === 'download' ? `Downloading the speech model (first use only)… ${p.percent}%` : 'Turning your voice into text…');
+});
+
 $('composer').onsubmit = async (e) => {
   e.preventDefault();
+  if (voiceRec) cancelVoice();
   const text = input.value.trim();
   const images = draftImages.slice();
   if ((!text && !images.length) || imageRead || activeRun || sending || deletingChats.has(chatKey(backend, current))) return;
@@ -1697,11 +1784,12 @@ $('composer').onsubmit = async (e) => {
   sending = true;
   const thinking = makeStatus();
   try {
-    if (current && readOnly(currentSource)) { current = null; currentSource = null; draftWallpaper = null; $('roNote').hidden = true; $('messages').replaceChildren(); renderHandoffs(); }
+    if (current && readOnly(currentSource)) { current = null; currentSource = null; draftAllowAll = false; syncAllowAll(); draftWallpaper = null; $('roNote').hidden = true; $('messages').replaceChildren(); renderHandoffs(); }
     if (!current) {
       const s = await H.call('createSession');
       const wallpaper = cfg.bgRandom === true ? draftWallpaper || randomBackground(effectiveBackground()) : null;
       current = s.id;
+      if (draftAllowAll) { AllowAll.setOn(localStorage, s.id, true); draftAllowAll = false; }
       openChatWallpaper = wallpaper;
       draftWallpaper = null;
       if (wallpaper) {
@@ -1783,8 +1871,14 @@ H.onRunEvent((runId, ev) => {
   if (ev.event === 'subagent.complete') setTimeout(pollSubagents, 300);
   if ((ev.event === 'tool.started' || ev.event === 'tool.completed') && ev.tool === 'delegate_task') setTimeout(pollSubagents, 300);
   if (ev.event === 'client.lost') { lostRun(r); return; }
-  if (ev.event === 'approval.request') r.pendingApproval = ev;
-  else if (ev.event === 'approval.responded') r.pendingApproval = null;
+  if (ev.event === 'approval.request') {
+    r.pendingApproval = ev;
+    // "Allow all" is on for this chat: answer for the person. If Hermes offers no yes we may give, ask as usual.
+    if (allowAllOn(r.sessionId)) {
+      void autoApprove(r, ev).then((ok) => { if (!ok && activeRun === r && r.pendingApproval === ev && runVisible(r)) showApproval(r.runId, ev); });
+      return;
+    }
+  } else if (ev.event === 'approval.responded') r.pendingApproval = null;
   if (ev.event === 'message.delta' || ev.event === 'message.interim' || ev.event === 'tool.started' || ev.event === 'subagent.start' || ev.event === 'approval.request') { /* status follows below */ }
   const label = statusFor(ev);
   if (label === null && r.thinking) r.thinking.hidden = true;
@@ -1861,6 +1955,42 @@ H.onRunEvent((runId, ev) => {
   if (activeRun === r) placePlan(r);
   scroll();
 });
+
+// ---------- "Allow all commands in this chat" ----------
+// A per-chat switch (kept in this app, not in Hermes). While it is on, every approval request in the chat is
+// answered for you with the broadest "yes" that is not permanent: this chat, else once. Turn it off to be asked again.
+function allowAllOn(sessionId) { return sessionId ? AllowAll.isOn(localStorage, sessionId) : draftAllowAll; }
+function syncAllowAll() {
+  const on = allowAllOn(current);
+  const b = $('allowAllBtn');
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+  b.title = on ? 'Every command in this chat is allowed without asking. Click to be asked again.' : 'Allow every command in this chat without asking';
+}
+async function autoApprove(r, ev) {
+  const choice = AllowAll.autoChoice(ev.choices);
+  if (!choice) return false;
+  try {
+    await H.call('approve', r.runId, choice, ev.request_id || ev.prompt_id);
+  } catch { return false; }
+  if (activeRun?.runId === r.runId && activeRun.pendingApproval === ev) activeRun.pendingApproval = null;
+  if (runVisible(r)) {
+    const what = ev.command || ev.description || 'a command';
+    $('messages').append(el('div', 'note', `Allowed automatically: ${what.length > 160 ? what.slice(0, 157) + '…' : what}`));
+    scroll();
+  }
+  return true;
+}
+$('allowAllBtn').onclick = async () => {
+  const on = !allowAllOn(current);
+  if (current) AllowAll.setOn(localStorage, current, on); else draftAllowAll = on;
+  syncAllowAll();
+  // Turning it on also answers a request that is already waiting in this chat.
+  const r = activeRun;
+  if (on && r && r.sessionId === current && r.pendingApproval && await autoApprove(r, r.pendingApproval)) {
+    document.querySelectorAll('#messages .approval').forEach((box) => box.replaceWith(el('div', 'note', 'Allow all is on for this chat.')));
+  }
+};
+syncAllowAll();
 
 const CHOICE_LABEL = { once: 'Allow once', session: 'Allow for this chat', always: 'Always allow', deny: 'Deny' };
 function showApproval(runId, ev) {

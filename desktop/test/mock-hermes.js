@@ -56,7 +56,7 @@ function start(port = 0, key = 'testkey') {
     if ((m = p.match(/^\/v1\/runs\/([^/]+)\/approval$/))) {
       const r = runs.get(m[1]); if (!r?.waiting) return send(409, { error: { message: 'Run has no pending approval' } });
       if (json.execution_generation !== 1 || json.request_id !== "req1") return send(409, { error: { message: "stale" } });
-      r.waiting(json.choice); return send(200, { object: 'hermes.run.approval_response', run_id: m[1], choice: json.choice, resolved: 1 });
+      lastRun.choice = json.choice; r.waiting(json.choice); return send(200, { object: 'hermes.run.approval_response', run_id: m[1], choice: json.choice, resolved: 1 });
     }
     if ((m = p.match(/^\/v1\/runs\/([^/]+)\/stop$/))) { const r = runs.get(m[1]); if (r) r.stopped = true; return send(200, { status: 'stopping' }); }
     if ((m = p.match(/^\/v1\/runs\/([^/]+)\/events$/))) {

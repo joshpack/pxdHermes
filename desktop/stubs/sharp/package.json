@@ -1,0 +1,7 @@
+{
+  "name": "sharp",
+  "version": "0.0.0-stub",
+  "description": "Stand-in for sharp. pxd Hermes only uses Whisper (audio) from transformers.js, which loads sharp for image work it never does here. This keeps ~20 MB of per-platform image binaries out of the installer.",
+  "main": "index.js",
+  "license": "MIT"
+}

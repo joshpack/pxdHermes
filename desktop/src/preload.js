@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('hermes', {
   hostedDisconnect: (app, alias) => ipcRenderer.invoke('hosted:disconnect', app, alias),
   goatLimit: () => ipcRenderer.invoke('limits:goat'),
   conn: (method, path, body) => ipcRenderer.invoke('conn:call', method, path, body),
+  transcribe: (samples) => ipcRenderer.invoke('voice:transcribe', samples),
+  onVoiceProgress: (fn) => ipcRenderer.on('voice:progress', (_e, p) => fn(p)),
   copy: (text) => navigator.clipboard.writeText(text),
   onRunEvent: (fn) => ipcRenderer.on('run:event', (_e, runId, ev) => fn(runId, ev)),
   updateStatus: () => ipcRenderer.invoke('update:status'),

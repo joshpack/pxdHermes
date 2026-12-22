@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   fs.writeFileSync(cfgPath, JSON.stringify({ baseUrl: `http://127.0.0.1:${mock.port}`, apiKey: 'testkey', sshHost: process.env.HERMES_SSH_HOST || '', sshUser: process.env.HERMES_SSH_USER || 'hermes' }));
   const electron = require('electron');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'pxdh-ui-profile-'));
-  const app = spawn(electron, ['.', '--remote-debugging-port=9339', `--user-data-dir=${profile}`], {
+  const app = spawn(electron, ['.', '--remote-debugging-port=9339', `--user-data-dir=${profile}`, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'], {
     cwd: path.join(__dirname, '..'), env: { ...process.env, PXD_HERMES_TEST_CFG: cfgPath, PXD_HERMES_UPDATE_API: `http://127.0.0.1:${mock.port}` }, stdio: 'ignore',
   });
   let ws; let id = 0; const pending = new Map();
@@ -34,8 +34,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const r = await cdp('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(path.join(outDir, name), Buffer.from(r.data, 'base64'));
   };
-  const waitFor = async (expr, label) => {
-    for (let i = 0; i < 50; i++) { if (await js(expr)) return; await sleep(100); }
+  const waitFor = async (expr, label, tries = 50) => {
+    for (let i = 0; i < tries; i++) { if (await js(expr)) return; await sleep(100); }
     throw new Error(`timed out waiting for ${label}`);
   };
   const results = [];
@@ -245,7 +245,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('speed offers Ultrafast only when reported', await js("[...document.querySelectorAll('#speedMode option')].map(o=>o.value).join(',')") === ',normal,fast,ultrafast');
     await js("const r=document.getElementById('reasoningMode'); r.value='high'; r.dispatchEvent(new Event('change')); const s=document.getElementById('speedMode'); s.value='fast'; s.dispatchEvent(new Event('change'))");
     check('model button sums up non-default modes', await js("document.getElementById('modeSummary').textContent") === ' · High · Fast');
-    check('composer bar holds only the model button and send', await js("!document.querySelector('.kbd') && [...document.querySelector('#composer .bar').children].filter(c=>!c.hidden && getComputedStyle(c).display!=='none').map(c=>c.id||c.className).join(',')") === 'spacer,model-pick,usageRing,sendBtn');
+    check('composer bar holds only the allow-all switch, model button, mic and send', await js("!document.querySelector('.kbd') && [...document.querySelector('#composer .bar').children].filter(c=>!c.hidden && getComputedStyle(c).display!=='none').map(c=>c.id||c.className).join(',')") === 'spacer,allowAllBtn,model-pick,usageRing,micBtn,sendBtn');
     await js("document.getElementById('modelBtn').click()");
     await waitFor("!document.getElementById('modelMenu').hidden", 'menu with options');
     check('reasoning, speed and usage live in the model menu', await js("!!document.querySelector('#modelMenu #reasoningMode') && !!document.querySelector('#modelMenu #usage .usage-item')"));
@@ -593,6 +593,47 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await waitFor("document.querySelector('#messages .turn.user img')?.naturalWidth === 3", 'attached image in reopened history');
     await js("[...document.querySelectorAll('#messages .turn.user button')].find(b => b.textContent === 'Edit').click()");
     await waitFor("document.querySelector('#imageAttachments img')?.naturalWidth === 3", 'attached image restored by Edit');
+    // "Allow all" for a chat: switched on in a blank draft, it follows the chat and answers every approval for you.
+    await js("document.getElementById('newChat').click()");
+    check('Allow all starts off in a new chat', await js("document.getElementById('allowAllBtn').getAttribute('aria-pressed') === 'false'"));
+    await js("document.getElementById('allowAllBtn').click()");
+    check('Allow all can be switched on before the chat exists', await js("document.getElementById('allowAllBtn').getAttribute('aria-pressed') === 'true'"));
+    await js("document.getElementById('input').value = 'allow all task'; document.getElementById('composer').requestSubmit()");
+    await waitFor("[...document.querySelectorAll('.msg.assistant')].some(m => m.textContent.includes('Done (session).'))", 'run is approved for this chat without asking', 300);
+    check('Allow all answers the request with this chat', mock.lastRun.choice === 'session');
+    check('Allow all shows no approval card but notes what it allowed', await js("!document.querySelector('#messages .approval') && [...document.querySelectorAll('#messages .note')].some(n => n.textContent.startsWith('Allowed automatically: rm -rf /tmp/x'))"));
+    const allowAllChat = await js('current');
+    check('Allow all is remembered for that chat', await js(`AllowAll.isOn(localStorage, ${JSON.stringify(allowAllChat)})`));
+    await js("document.getElementById('newChat').click()");
+    check('another new chat is not allow-all', await js("document.getElementById('allowAllBtn').getAttribute('aria-pressed') === 'false'"));
+    await js(`openSession(${JSON.stringify(allowAllChat)}, 'allow all task', null)`);
+    check('reopening the chat shows Allow all on', await js("document.getElementById('allowAllBtn').getAttribute('aria-pressed') === 'true'"));
+    await js("document.getElementById('allowAllBtn').click()");
+    check('Allow all can be switched off again', await js(`document.getElementById('allowAllBtn').getAttribute('aria-pressed') === 'false' && !AllowAll.isOn(localStorage, ${JSON.stringify(allowAllChat)})`));
+    await js("document.getElementById('input').value = 'ask again task'; document.getElementById('composer').requestSubmit()");
+    await waitFor("!!document.querySelector('#messages .approval')", 'with Allow all off the card comes back');
+    await js("[...document.querySelectorAll('.approval button')].find(b => b.textContent === 'Allow once').click()");
+    await waitFor('!activeRun && !sending', 'ask-again run finishes');
+    // Voice to text: Chromium's fake microphone feeds a beep; the app's stand-in model reports how long it heard.
+    await js("document.getElementById('newChat').click()");
+    await js("(() => { const i = document.getElementById('input'); i.value = 'Please '; i.setSelectionRange(7, 7); i.focus(); })()");
+    check('mic button sits in the composer bar', await js("[...document.querySelector('#composer .bar').children].some(c => c.id === 'micBtn')"));
+    await js("document.getElementById('micBtn').click()");
+    await waitFor("document.getElementById('micBtn').classList.contains('rec')", 'recording starts', 100);
+    check('recording says it is listening', await js("document.getElementById('voiceNotice').textContent.startsWith('Listening')"));
+    await sleep(1800);
+    await js("document.getElementById('micBtn').click()");
+    await waitFor("/heard \\d+\\.\\d seconds/.test(document.getElementById('input').value)", 'dictated words appear', 100);
+    check('dictation is typed after the existing text, not sent', await js("/^Please heard \\d+\\.\\d seconds$/.test(document.getElementById('input').value) && !document.querySelector('#messages .turn.user')"));
+    check('mic returns to idle with no notice', await js("!document.getElementById('micBtn').classList.contains('rec') && !document.getElementById('micBtn').disabled && document.getElementById('voiceNotice').hidden"));
+    check('the recorded audio was about two seconds', await js("Number(/heard (\\d+\\.\\d) seconds/.exec(document.getElementById('input').value)[1]) >= 1.0"));
+    await js("document.getElementById('input').value = ''");
+    await js("document.getElementById('micBtn').click()");
+    await waitFor("document.getElementById('micBtn').classList.contains('rec')", 'second recording starts', 100);
+    await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    await waitFor("!document.getElementById('micBtn').classList.contains('rec')", 'Esc stops recording', 100);
+    await sleep(500);
+    check('Esc cancels without typing anything', await js("document.getElementById('input').value === '' && document.getElementById('voiceNotice').hidden && !document.getElementById('micBtn').disabled"));
     check('no page errors', errors.length === 0);
     if (errors.length) results.push(...errors);
     const exitedByClose = new Promise((resolve) => app.once('exit', (code) => resolve(code === 0)));

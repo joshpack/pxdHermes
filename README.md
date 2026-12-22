@@ -8,6 +8,8 @@ Both apps talk to Hermes's documented **API server** (default port 8642):
 - Chats: list, open, rename, delete, start new
 - Streaming replies with live tool activity, and a Stop button
 - Approve or deny risky commands from the app (`Allow once`, `This chat`, `Always`, `Deny`)
+- **Allow all** switch in the message bar: answers every approval in that chat for you (with `This chat`, never `Always`). It is kept per chat in this app; click it again to be asked again
+- Dictation: the mic button turns your voice into text in the message box. Speech-to-text runs on your computer (Whisper `base.en`); the model (about 80 MB) downloads once, on first use. Nothing is sent until you press Send
 - Scheduled jobs: list, add, run now, pause/resume, delete
 - Skills and toolsets (read-only)
 - Optional Cloudflare Access service-token headers, for reaching Hermes through a Cloudflare Tunnel
