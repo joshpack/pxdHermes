@@ -82,9 +82,10 @@
   },
   "desktopName": "pxd-hermes.desktop",
   "dependencies": {
-    "@huggingface/transformers": "^4.3.2"
+    "@huggingface/transformers": "^4.3.2",
+    "sharp": "file:stubs/sharp"
   },
   "overrides": {
-    "sharp": "file:stubs/sharp"
+    "sharp": "$sharp"
   }
 }
