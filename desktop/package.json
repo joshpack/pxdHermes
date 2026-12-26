@@ -1,7 +1,7 @@
 {
   "name": "pxd-hermes",
   "productName": "pxd Hermes",
-  "version": "0.2.25",
+  "version": "0.2.26",
   "description": "Desktop client for a Hermes Agent API server",
   "main": "src/main.js",
   "license": "MIT",
@@ -18,7 +18,8 @@
     "electron": "^39.0.0",
     "electron-builder": "^26.0.0",
     "jsdom": "29.1.1",
-    "marked": "^18.4.2"
+    "marked": "^18.4.2",
+    "pngjs": "^7.0.0"
   },
   "build": {
     "appId": "com.pxdtek.hermes",
@@ -75,7 +76,8 @@
       ],
       "identity": "-",
       "hardenedRuntime": false,
-      "artifactName": "pxd-Hermes-${version}-${arch}.${ext}"
+      "artifactName": "pxd-Hermes-${version}-${arch}.${ext}",
+      "icon": "build/icon-mac.png"
     },
     "asarUnpack": [
       "**/node_modules/onnxruntime-node/bin/**"
