@@ -1,5 +1,12 @@
 // Hermes API server client (shared by main process and tests). No Electron imports here.
 'use strict';
+const { createHash } = require('node:crypto');
+
+// Local namespace only. Never send the identifier to the gateway or expose raw credentials.
+function projectScope(cfg) {
+  const identity = [cfg.baseUrl, cfg.apiKey, cfg.cfClientId, cfg.cfClientSecret].map(v => v || '');
+  return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+}
 
 function headers(cfg, extra = {}) {
   const h = { 'Content-Type': 'application/json', ...extra };
@@ -15,9 +22,9 @@ function url(cfg, path) {
   return cfg.baseUrl.replace(/\/+$/, '') + path;
 }
 
-async function call(cfg, method, path, body) {
+async function call(cfg, method, path, body, redirect = 'follow') {
   const res = await fetch(url(cfg, path), {
-    method, headers: headers(cfg), body: body === undefined ? undefined : JSON.stringify(body),
+    method, redirect, headers: headers(cfg), body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
   let data = null;
@@ -83,10 +90,16 @@ const api = {
   deleteSession: (c, id) => call(c, 'DELETE', `/api/sessions/${encodeURIComponent(id)}`),
   messages: (c, id) => call(c, 'GET', `/api/sessions/${encodeURIComponent(id)}/messages`),
   // modelOptions is the gateway's per-run model_options: { reasoning: { effort } | { enabled: false }, fast, service_tier }.
-  startRun: (c, sessionId, input, model, modelOptions, instructions) => call(c, 'POST', '/v1/runs',
-    { input, session_id: sessionId, ...(model?.model ? { model: model.model, provider: model.provider } : {}),
+  startRun: async (c, sessionId, input, model, modelOptions, instructions, scope) => {
+    if (scope !== undefined && scope !== projectScope(c)) {
+      throw new Error('Project connection changed. Reopen the project before sending.');
+    }
+    return call(c, 'POST', '/v1/runs', {
+      input, session_id: sessionId, ...(model?.model ? { model: model.model, provider: model.provider } : {}),
       ...(typeof instructions === 'string' && instructions.trim() ? { instructions } : {}),
-      ...(modelOptions && typeof modelOptions === 'object' && Object.keys(modelOptions).length ? { model_options: modelOptions } : {}) }),
+      ...(modelOptions && typeof modelOptions === 'object' && Object.keys(modelOptions).length ? { model_options: modelOptions } : {}) },
+    scope === undefined ? 'follow' : 'error');
+  },
   getRun: (c, runId) => call(c, 'GET', `/v1/runs/${encodeURIComponent(runId)}`),
   stopRun: (c, runId) => call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {}),
   approve: async (c, runId, choice, requestId) => {
@@ -123,4 +136,4 @@ const api = {
   capabilities2: (c) => call(c, 'GET', '/v1/capabilities'),
 };
 
-module.exports = { api, streamRun, makeSseParser, headers };
+module.exports = { api, streamRun, makeSseParser, headers, projectScope };

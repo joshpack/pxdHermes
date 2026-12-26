@@ -46,6 +46,7 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
   try {
     const logos = path.join(src, 'logos.js');
     if (fs.existsSync(logos)) w.eval(fs.readFileSync(logos, 'utf8').replace('"use strict";', '').replace('const LOGOS', 'var LOGOS').replace(/if \(typeof module[^\n]*/, ''));
+    w.eval(fs.readFileSync(path.join(src, 'project-store.js'), 'utf8'));
     w.eval(fs.readFileSync(path.join(src, 'allow-all.js'), 'utf8'));
     [refreshGoat, pickModel, groups, lock] = w.eval(`${fs.readFileSync(path.join(src, 'app.js'), 'utf8')}\n;[loadGoatLimit, chooseModel, availableModels, lockModel]`);
   } catch (e) { errs.push(e.message); }

@@ -36,6 +36,98 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 let cfg = {};
+const { ProjectStore, projectInstructions } = window.ProjectStoreAPI;
+let projectStore = new ProjectStore(localStorage, '');
+let activeProjectId = null;
+let projectContextRevision = 0;
+let projectEditId = null;
+let projectChatTarget = null;
+function projectScope() { return cfg.projectScope || cfg.baseUrl || ''; }
+function refreshProjectStore(resetCurrent = false) {
+  projectStore = new ProjectStore(localStorage, projectScope());
+  activeProjectId = null; // a server/account switch always starts unscoped
+  projectContextRevision += 1;
+  if (resetCurrent) resetChat(false);
+  renderProjects();
+}
+function beginProjectChat(projectId) {
+  if (backend !== 'hermes') return;
+  activeProjectId = projectId || null;
+  projectContextRevision += 1;
+  resetChat();
+  renderProjects();
+}
+function selectedProject() { return projectStore.list().find(p => p.id === activeProjectId) || null; }
+function renderProjects() {
+  const list = $('projectList');
+  if (!list) return;
+  const projects = projectStore.list();
+  list.replaceChildren();
+  const all = el('li', `project-row${activeProjectId ? '' : ' active'}`);
+  all.tabIndex = 0; all.setAttribute('role', 'button'); all.setAttribute('aria-label', 'All chats'); all.title = 'Show all chats'; all.dataset.projectId = '';
+  all.append(el('span', 'project-mark', '◫'), el('span', 'project-name', 'All chats'));
+  all.onclick = () => beginProjectChat(null);
+  all.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); all.click(); } };
+  list.append(all);
+  for (const project of projects) {
+    const row = el('li', `project-row${activeProjectId === project.id ? ' active' : ''}`);
+    row.tabIndex = 0; row.setAttribute('role', 'button'); row.setAttribute('aria-label', project.name); row.dataset.projectId = project.id; row.title = project.notes ? `${project.name} · project notes saved locally · press E to edit` : `${project.name} · press E to edit`;
+    row.append(el('span', 'project-mark', '▰'), el('span', 'project-name', project.name));
+    const edit = el('button', 'project-edit', '⋯'); edit.type = 'button'; edit.title = `Edit ${project.name}`; edit.setAttribute('aria-label', `Edit project ${project.name}`);
+    edit.onclick = (event) => { event.stopPropagation(); openProjectEditor(project); };
+    row.append(edit);
+    row.onclick = () => beginProjectChat(project.id);
+    row.onkeydown = (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); row.click(); }
+      else if (event.key.toLowerCase() === 'e') { event.preventDefault(); openProjectEditor(project); }
+    };
+    list.append(row);
+  }
+  filterChats();
+}
+function openProjectEditor(project = null) {
+  projectEditId = project?.id || null;
+  $('projectName').value = project?.name || '';
+  $('projectNotes').value = project?.notes || '';
+  $('projectDialogTitle').textContent = project ? 'Edit project' : 'Create project';
+  $('deleteProject').hidden = !project;
+  $('projectDialog').showModal();
+  $('projectName').focus();
+}
+$('createProject').onclick = () => openProjectEditor();
+$('cancelProject').onclick = () => $('projectDialog').close();
+$('projectForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const name = $('projectName').value.trim();
+  if (!name) return $('projectName').focus();
+  const editingId = projectEditId;
+  const project = editingId
+    ? projectStore.update(editingId, { name, notes: $('projectNotes').value })
+    : projectStore.create(name, $('projectNotes').value);
+  projectEditId = null;
+  if (editingId) renderProjects();
+  else beginProjectChat(project.id);
+  $('projectDialog').close();
+});
+$('deleteProject').onclick = () => {
+  if (!projectEditId) return;
+  const wasActive = activeProjectId === projectEditId;
+  projectStore.remove(projectEditId);
+  projectEditId = null;
+  if (wasActive) beginProjectChat(null);
+  else { renderProjects(); loadSessions(); }
+  $('projectDialog').close();
+};
+$('cancelChatProject').onclick = () => $('chatProjectDialog').close();
+$('chatProjectDialog').addEventListener('close', () => {
+  if (!projectChatTarget) return;
+  if ($('chatProjectDialog').returnValue !== 'save') { projectChatTarget = null; return; }
+  const projectId = $('chatProjectSelect').value || null;
+  projectStore.associate(projectChatTarget.agent, projectChatTarget.id, projectId);
+  if (current === projectChatTarget.id && backend === projectChatTarget.agent) activeProjectId = projectId;
+  projectChatTarget = null; renderProjects(); loadSessions();
+});
+renderProjects();
 let draftAllowAll = false; // "Allow all" switched on before a new chat has an id
 let current = null;      // selected session id
 let currentTitle = 'New chat';
@@ -107,8 +199,12 @@ async function useBackend(b) {
   if (b === 'claude') { hermesModel = cfg.model || null; cfg.model = cfg.claudeModel || null; }
   else { cfg.claudeModel = cfg.model || null; cfg.model = hermesModel; }
   backend = b;
+  activeProjectId = null;
+  projectContextRevision += 1;
   try { localStorage.setItem(BACKEND_KEY, b); } catch { /* storage unavailable */ }
   document.body.dataset.backend = b;
+  $('input').value = ''; $('input').style.height = 'auto';
+  renderProjects();
   const t = BACKEND_TEXT[b];
   $('welcomeTitle').textContent = t.title; $('welcomeText').textContent = t.text;
   $('input').placeholder = `Message ${t.name}…`;
@@ -401,14 +497,16 @@ async function loadSessions() {
   const agent = backend;
   try {
     const res = await H.call('listSessions');
-    if (revision !== chatListRevision || backend !== agent) return;
+    if (revision !== chatListRevision || backend !== agent || !list?.ownerDocument?.defaultView?.document) return;
     const focusId = focusedChatRow(list)?.dataset.sessionId;
     closeChatMenu();
     list.replaceChildren();
     for (const s of res.data || []) {
       if (s.hidden) continue;
+      const project = projectStore.projectFor(agent, s.id);
       const name = s.title || s.preview || s.id;
       const li = el('li', s.id === current ? 'sel' : '', name);
+      li.dataset.projectId = project?.id || '';
       sessionModels[s.id] = s.model || ''; sessionNames[s.id] = { name, source: s.source };
       if (readOnly(s.source)) li.append(el('span', 'src', sourceName(s.source)));
       if (activeRun?.sessionId === s.id && s.id !== current) li.append(el('span', 'badge on run-badge', activeRun.pendingApproval ? 'needs approval' : 'working'));
@@ -437,7 +535,7 @@ async function loadSessions() {
       (rows.find(row => row.dataset.sessionId === focusId) || $('chatSearch')).focus();
     }
   } catch (e) {
-    if (revision !== chatListRevision || backend !== agent) return;
+    if (revision !== chatListRevision || backend !== agent || !list?.ownerDocument?.defaultView?.document) return;
     const restoreFocus = focusedChatRow(list);
     closeChatMenu();
     list.replaceChildren(el('li', 'note', 'Could not load chats'));
@@ -451,7 +549,10 @@ function focusedChatRow(list) {
 }
 function filterChats() {
   const q = $('chatSearch').value.trim().toLowerCase();
-  document.querySelectorAll('#sessionList li[data-search]').forEach((li) => { li.hidden = !!q && !li.dataset.search.includes(q); });
+  document.querySelectorAll('#sessionList li[data-search]').forEach((li) => {
+    const projectMatch = !activeProjectId || li.dataset.projectId === activeProjectId;
+    li.hidden = !projectMatch || (!!q && !li.dataset.search.includes(q));
+  });
 }
 $('chatSearch').oninput = filterChats;
 $('chatSearch').onkeydown = (e) => {
@@ -477,6 +578,9 @@ function openChatMenu(chat, row, x, y) {
   $('chatMenuTitle').textContent = chat.name;
   $('chatMenuTitle').title = chat.name;
   chatMenu.querySelector('[data-action=delete]').disabled = chatIsBusy(chat);
+  const projectAction = chatMenu.querySelector('[data-action=project]');
+  projectAction.disabled = chat.agent !== 'hermes';
+  projectAction.title = chat.agent === 'hermes' ? 'Associate or remove this chat from a project' : 'Projects apply only to Hermes chats';
   row.focus({ preventScroll: true });
   chatMenu.showPopover();
   const { width, height } = chatMenu.getBoundingClientRect();
@@ -508,6 +612,15 @@ chatMenu.addEventListener('click', async (e) => {
   chat.row.focus({ preventScroll: true });
   try {
     if (action === 'export') await exportChat(chat);
+    if (action === 'project' && chat.agent === 'hermes') {
+      projectChatTarget = { id: chat.id, agent: chat.agent };
+      const select = $('chatProjectSelect'); select.replaceChildren();
+      select.append(new Option('No project', ''));
+      for (const p of projectStore.list()) select.append(new Option(p.name, p.id));
+      select.value = projectStore.projectFor(chat.agent, chat.id)?.id || '';
+      $('chatProjectDialog').returnValue = '';
+      $('chatProjectDialog').showModal();
+    }
     if (action === 'rename') {
       renameTarget = chat;
       chatRename.returnValue = '';
@@ -519,6 +632,7 @@ chatMenu.addEventListener('click', async (e) => {
       deletingChats.add(key);
       try { await H.call('deleteSession', chat.id); }
       finally { deletingChats.delete(key); }
+      projectStore.associate(chat.agent, chat.id, null);
       if (chat.agent !== backend) return;
       if (lastChat()?.id === chat.id) rememberChat(null);
       if (current === chat.id) resetChat($('chat').classList.contains('active'));
@@ -579,11 +693,12 @@ document.addEventListener('keydown', (e) => {
 });
 
 function newChat() {
-  if (activeRun || sending) return;
+  if (sending) return;
   resetChat();
 }
 function resetChat(reveal = true) {
   clearImageDraft();
+  $('input').value = ''; $('input').style.height = 'auto';
   sessionLoadRevision += 1;
   draftWallpaper = cfg.bgRandom === true ? randomBackground(effectiveBackground()) : null;
   current = null; currentSource = null; $('roNote').hidden = true; rememberChat(null);
@@ -641,6 +756,9 @@ async function openSession(id, title, source) {
   rememberChat({ id, title: title || id, source: source || null, runId: lastChat()?.id === id ? lastChat().runId || null : null });
   const sessionModel = sessionModels[id] || '';
   current = id; currentSource = source || null;
+  const associatedProject = projectStore.projectFor(backend, id);
+  activeProjectId = associatedProject?.id || null;
+  renderProjects();
   syncAllowAll();
   openChatWallpaper = chatWallpaper(id);
   draftWallpaper = null;
@@ -1689,6 +1807,14 @@ $('composer').onsubmit = async (e) => {
   if (voiceRec) cancelVoice();
   const text = input.value.trim();
   const images = draftImages.slice();
+  // Snapshot scope and project instructions before any asynchronous boundary.
+  const projectSnapshot = backend === 'hermes'
+    ? (current ? (readOnly(currentSource) ? null : projectStore.projectFor(backend, current)) : selectedProject())
+    : null;
+  const notesSnapshot = projectInstructions(projectSnapshot);
+  const scopeSnapshot = cfg.projectScope || cfg.baseUrl || '';
+  const backendSnapshot = backend;
+  const contextRevision = projectContextRevision;
   if ((!text && !images.length) || imageRead || activeRun || sending || deletingChats.has(chatKey(backend, current))) return;
   if (images.length && backend !== 'hermes') return imageNotice('Image paste is available in Hermes chats, not Local Claude.');
   const payload = images.length ? [{ role: 'user', content: [
@@ -1701,6 +1827,9 @@ $('composer').onsubmit = async (e) => {
     if (current && readOnly(currentSource)) { current = null; currentSource = null; draftAllowAll = false; syncAllowAll(); draftWallpaper = null; $('roNote').hidden = true; $('messages').replaceChildren(); }
     if (!current) {
       const s = await H.call('createSession');
+      if (contextRevision !== projectContextRevision || backendSnapshot !== backend || scopeSnapshot !== projectScope()) {
+        sending = false; stopStatus(thinking); setBusy(false); return;
+      }
       const wallpaper = cfg.bgRandom === true ? draftWallpaper || randomBackground(effectiveBackground()) : null;
       current = s.id;
       if (draftAllowAll) { AllowAll.setOn(localStorage, s.id, true); draftAllowAll = false; }
@@ -1717,9 +1846,13 @@ $('composer').onsubmit = async (e) => {
     $('messages').append(thinking); scroll();
     if (!images.length) { input.value = ''; input.style.height = 'auto'; }
     const sessionId = current;
+    if (projectSnapshot) projectStore.associate('hermes', sessionId, projectSnapshot.id);
     const selectionRevision = usageSelectionRevision;
     const requested = cfg.model || null;
-    const run = await H.call('startRun', sessionId, payload, requested, runModelOptions(), RUN_INSTRUCTIONS);
+    const instructions = notesSnapshot ? `${RUN_INSTRUCTIONS}\n\n${notesSnapshot}` : RUN_INSTRUCTIONS;
+    const run = projectSnapshot
+      ? await H.call('startRun', sessionId, payload, requested, runModelOptions(), instructions, scopeSnapshot)
+      : await H.call('startRun', sessionId, payload, requested, runModelOptions(), instructions);
     if (images.length) {
       addMsg('user', text, undefined, undefined, images);
       $('messages').append(thinking);
@@ -2582,6 +2715,7 @@ function platformCard(p) {
 // ---------- settings ----------
 async function loadSettings() {
   cfg = await H.getCfg();
+  refreshProjectStore();
   if (!cfg.bg) cfg.bg = 'neural';
   for (const k of ['baseUrl', 'apiKey', 'cfClientId', 'cfClientSecret', 'sshHost', 'sshUser', 'sshKey', ...CLAUDE_FIELDS]) $(k).value = cfg[k] || '';
   hermesModel = cfg.model || null;
@@ -2595,11 +2729,13 @@ async function loadSettings() {
 }
 $('cfgForm').onsubmit = async (e) => {
   e.preventDefault();
+  const oldProjectScope = projectScope();
   const c = {}; for (const k of ['baseUrl', 'apiKey', 'cfClientId', 'cfClientSecret', 'sshHost', 'sshUser', 'sshKey']) c[k] = $(k).value.trim();
   await H.setCfg(c); Object.assign(cfg, c);
   const ok = await checkConn();
   $('cfgStatus').textContent = ok ? 'Connected.' : `Could not connect: ${$('conn').title}`;
-  const fresh = await H.getCfg();
+  const fresh = await H.getCfg(); cfg = fresh;
+  if (projectScope() !== oldProjectScope) refreshProjectStore(true);
   if (fresh.secretsNotSaved) $('cfgStatus').textContent += ' Your API key and Cloudflare secret are kept only until you close the app: no system keyring (KWallet or GNOME Keyring) is running, and they are never saved unencrypted.';
   if (ok) { loadSessions(); loadModels(); }
 };

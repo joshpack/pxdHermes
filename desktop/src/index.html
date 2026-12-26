@@ -33,7 +33,9 @@
     <button data-tab="reference" class="tab" title="Reference" aria-label="Reference"><span class="ic" aria-hidden="true">📖</span><span class="sidebar-label">Reference</span></button>
     <button data-tab="settings" class="tab" title="Settings" aria-label="Settings"><span class="ic" aria-hidden="true">⚙</span><span class="sidebar-label">Settings</span></button>
   </nav>
-  <input id="chatSearch" class="chat-search" placeholder="Search chats  (Ctrl+K)">
+  <div class="projects-head"><div class="section-label">Projects</div><button id="createProject" class="project-add" type="button" aria-label="Create project" title="Create project">＋</button></div>
+  <ul id="projectList" class="project-list" aria-label="Projects"></ul>
+  <input id="chatSearch" class="chat-search" placeholder="Search chats  (Ctrl+K)" aria-label="Search chats">
   <div class="section-label">Subagents <span id="subagentCount" class="sa-count"></span></div>
   <ul id="subagentList" class="sa-list" aria-live="polite"><li class="sa-empty">None running</li></ul>
   <div class="section-label">Recent</div>
@@ -46,8 +48,26 @@
   <div id="chatMenuTitle"></div>
   <button type="button" role="menuitem" data-action="export">Export</button>
   <button type="button" role="menuitem" data-action="rename">Rename</button>
+  <button type="button" role="menuitem" data-action="project">Move to project…</button>
   <button type="button" role="menuitem" data-action="delete" class="danger">Delete</button>
 </div>
+<dialog id="projectDialog" aria-labelledby="projectDialogTitle">
+  <form method="dialog" id="projectForm">
+    <label id="projectDialogTitle" for="projectName">Project name</label>
+    <input id="projectName" required maxlength="80" autocomplete="off">
+    <label for="projectNotes">Project notes <small>Sent as separate instructions only for chats in this project.</small></label>
+    <textarea id="projectNotes" rows="7" maxlength="12000"></textarea>
+    <p class="project-local-note">Projects and notes are stored on this device. Notes are sent to the selected Hermes server with each project request.</p>
+    <div class="actions"><button type="button" class="ghost" id="cancelProject">Cancel</button><button type="button" class="ghost danger" id="deleteProject" hidden>Delete project</button><button type="submit" value="save" class="primary">Save</button></div>
+  </form>
+</dialog>
+<dialog id="chatProjectDialog" aria-labelledby="chatProjectTitle">
+  <form method="dialog">
+    <label id="chatProjectTitle" for="chatProjectSelect">Move chat to project</label>
+    <select id="chatProjectSelect"></select>
+    <div class="actions"><button type="button" class="ghost" id="cancelChatProject">Cancel</button><button type="submit" value="save" class="primary">Save</button></div>
+  </form>
+</dialog>
 <dialog id="chatRename" aria-labelledby="chatRenameTitle">
   <form method="dialog">
     <label id="chatRenameTitle" for="chatRenameInput">Rename chat</label>
@@ -212,6 +232,7 @@
 <script src="vendor/highlight.js"></script>
 <script src="logos.js"></script>
 <script src="allow-all.js"></script>
+<script src="project-store.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@ const { installContextMenu } = require('./context-menu');
 
 const fs = require('fs');
 const path = require('path');
-const { api, streamRun } = require('./api');
+const { api, streamRun, projectScope } = require('./api');
 const { Connections, withSshDefaults } = require('./connections');
 const { ClaudeLocal } = require('./claude-local');
 const updater = require('./updater');
@@ -76,7 +76,8 @@ function createWindow() {
   const bounds = restoreWindow(placementFile, workAreas, canPosition);
   win = new BrowserWindow({
     ...bounds, minWidth: Math.min(MIN_SIZE.width, bounds.width), minHeight: Math.min(MIN_SIZE.height, bounds.height),
-    title: 'pxd Hermes', icon: path.join(__dirname, 'icon.png'), backgroundColor: '#1f1e1d', frame: false,
+    title: 'pxd Hermes', icon: path.join(__dirname, 'icon.png'), backgroundColor: '#1f1e1d', frame: process.platform === 'darwin',
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 12, y: 12 } } : {}),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   const window = win;
@@ -98,7 +99,9 @@ function createWindow() {
 
 app.whenReady().then(() => {
   cfg = loadCfg();
-  Menu.setApplicationMenu(null);
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([
+    { role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' },
+  ]) : null);
   ipcMain.handle('window:action', (e, action) => {
     if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return false;
     switch (action) {
@@ -136,7 +139,8 @@ app.whenReady().then(() => {
     if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return { error: 'Not allowed.' };
     try { return await getVoice().transcribe(data); } catch (err) { return { error: err.message || 'Voice to text failed.' }; }
   });
-  ipcMain.handle('cfg:get', () => ({ ...withSshDefaults(cfg), secretsNotSaved, apiKey: cfg.apiKey ? '••••' : '', cfClientSecret: cfg.cfClientSecret ? '••••' : '' }));
+  ipcMain.handle('cfg:get', () => ({ ...withSshDefaults(cfg), projectScope: projectScope(cfg),
+    secretsNotSaved, apiKey: cfg.apiKey ? '••••' : '', cfClientSecret: cfg.cfClientSecret ? '••••' : '' }));
   ipcMain.handle('cfg:set', (_e, next) => {
     for (const k of SECRET_KEYS) if (next[k] === '••••') next[k] = cfg[k];
     cfg = { ...cfg, ...next };
@@ -228,4 +232,12 @@ app.whenReady().then(() => {
   createWindow();
 });
 
-app.on('window-all-closed', async () => { for (const c of streams.values()) c.abort(); await claude.stopAll(); await conns.stop(); app.quit(); });
+if (process.platform === 'darwin') {
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+}
+app.on('window-all-closed', async () => {
+  for (const c of streams.values()) c.abort();
+  await claude.stopAll();
+  await conns.stop();
+  if (process.platform !== 'darwin') app.quit();
+});

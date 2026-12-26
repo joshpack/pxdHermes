@@ -1,6 +1,15 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
+if (process.platform === 'darwin') {
+  window.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('appToolbar').style.paddingLeft = '84px';
+    for (const id of ['windowMinimize', 'windowMaximize', 'windowClose']) {
+      document.getElementById(id).style.display = 'none';
+    }
+  }, { once: true });
+}
+
 contextBridge.exposeInMainWorld('hermes', {
   windowAction: (action) => ipcRenderer.invoke('window:action', action),
   onWindowMaximized: (fn) => ipcRenderer.on('window:maximized', (_e, maximized) => fn(maximized)),

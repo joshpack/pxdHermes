@@ -178,7 +178,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('chat title and actions no longer occupy a header', await js("!document.querySelector('#convTitle, #exportBtn, #renameBtn, #deleteBtn')"));
     const { x: chatX, y: chatY } = await js(`(() => { const r = ${firstChat}.getBoundingClientRect(); return {x:r.left+18,y:r.top+r.height/2}; })()`);
     for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: chatX, y: chatY, button: 'right', clickCount: 1 });
-    check('right-click exposes the chat title and three actions', await js(`!!${chatMenu}?.matches(':popover-open') && [...${chatMenu}.children].map(n=>n.textContent).join('|') === 'First chat|Export|Rename|Delete'`));
+    check('right-click exposes the chat title and four actions', await js(`!!${chatMenu}?.matches(':popover-open') && [...${chatMenu}.children].map(n=>n.textContent).join('|') === 'First chat|Export|Rename|Move to project…|Delete'`));
     await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}))");
     check('Escape dismisses the chat menu and restores row focus', await js(`!!${chatMenu} && !${chatMenu}.matches(':popover-open') && document.activeElement === ${firstChat}`));
 
