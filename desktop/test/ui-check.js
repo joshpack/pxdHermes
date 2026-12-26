@@ -259,29 +259,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('run asked Hermes to keep the list', /todo_list/.test(mock.lastRun.body.instructions || ''));
     await waitFor("(document.querySelector('#messages .plan .plan-n')||{}).textContent === '1 of 3 done'", 'plan ticks off step 1');
     check('plan ticks steps off as Hermes updates it', await js("[...document.querySelectorAll('#messages .plan .plan-item')].map(i=>i.className.replace('plan-item ','')).join() === 'completed,in_progress,pending'"));
-    check('completed plan row shows elapsed time and labels the requested model', await js("document.querySelector('.plan-item.completed .plan-meta')?.textContent === '12s · Requested model: gpt-6.3-astra'"));
+    check('completed plan row shows elapsed time without a requested model', await js("document.querySelector('.plan-item.completed .plan-meta')?.textContent === '12s'"));
     await shot('desktop-plan.png');
     await js("document.getElementById('messages').lastElementChild === document.querySelector('.thinking') || (window.__statusNotLast = true)");
     await waitFor("!!document.querySelector('#subagentList .sa-item')", 'subagent in the sidebar');
     check('sidebar lists the active subagent: goal, current step, model', await js("(() => { const i=document.querySelector('#subagentList .sa-item'); return i.querySelector('.sa-goal').textContent === 'Check the test logs' && i.querySelector('.sa-doing').textContent === 'Running a command · npm test' && i.querySelector('.sa-meta').textContent.startsWith(modelName('gpt-6-luna')) && document.getElementById('subagentCount').textContent === '1'; })()"));
     check('chat shows a live subagent card with its step', await js("(() => { const c=document.querySelector('#messages .subagent'); return !!c && c.querySelector('.sub-goal').textContent === 'Check the test logs' && c.querySelector('.sub-foot').textContent === 'Running a command · npm test'; })()"));
-    check('live handoff is directly above the input with goal, model and status', await js(`(() => {
-      const rail = document.querySelector('#agentHandoffs');
-      const row = rail?.querySelector('[data-state=running]');
-      return !!row && rail.nextElementSibling === document.querySelector('#input') &&
-        row.getBoundingClientRect().bottom <= document.querySelector('#input').getBoundingClientRect().top &&
-        row.textContent.includes('Check the test logs') && row.textContent.includes(modelName('gpt-6-luna'));
-    })()`));
+    check('live worker leaves the composer clear', await js("!document.querySelector('#agentHandoffs, #handoffRows')"));
     await shot('desktop-subagents.png');
     await waitFor("(document.querySelector('#messages .subagent .sub-foot')||{}).textContent?.includes('3 tools')", 'subagent card finished');
     check('subagent card ticks off when it ends', await js("document.querySelector('#messages .subagent .act-ok') !== null"));
-    await waitFor("!!document.querySelector('#agentHandoffs [data-state=done]')", 'handoff done above the input');
-    await waitFor("document.querySelector('#agentHandoffs [data-state=running]')?.textContent.includes('GPT-6.2 Sol')", 'live independent review');
-    check('worker event without a child ID does not duplicate the polled worker', await js("[...document.querySelectorAll('#handoffRows li')].filter(r => r.textContent.includes('Check the test logs')).length === 1"));
-    await waitFor("[...document.querySelectorAll('#agentHandoffs [data-state=done] .handoff-model')].some(e => e.textContent === 'GPT-6.2 Sol')", 'empty SSE preview resolves from matching transcript result');
-    await waitFor("document.querySelector('#agentHandoffs [data-state=failed]')?.textContent.includes('Claude Code')", 'review with nonzero exit fails');
-    await waitFor("[...document.querySelectorAll('#agentHandoffs [data-state=done]')].filter(r => r.textContent.includes('GPT-6.2 Sol')).length === 2", 'review resolves even when SSE output is truncated');
-    check('review cards omit command and result text', await js("!/PRIVATE_/.test(document.querySelector('#agentHandoffs').textContent)"));
+    check('completed worker leaves the composer clear', await js("!document.querySelector('#agentHandoffs, #handoffRows')"));
     await waitFor("!!document.querySelector('#subagentList .sa-empty')", 'sidebar empties');
     check('sidebar says none running after it ends', true);
     await waitFor("(document.querySelector('#messages .thinking .status-text')||{}).textContent === 'Running a command · rm -rf /tmp/x'", 'live status names the running step');
@@ -353,6 +341,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('reopened chat shows its finished plan once', await js("document.querySelectorAll('#messages .plan').length === 1 && document.querySelector('#messages .plan .plan-n').textContent === '3 of 3 done'"));
     check('reopened plan restores per-step timing and verified model', await js("[...document.querySelectorAll('.plan-item.completed .plan-meta')].map(n=>n.textContent).join('|') === Array(3).fill('12s · Run model: gpt-6.3-astra-served').join('|')"));
 
+    await js(`(() => {
+      const key = PLAN_MODELS_KEY + current;
+      const entries = JSON.parse(localStorage.getItem(key));
+      const call = checklistRows(document.querySelector('#messages .plan')._snapshots)[0].call;
+      entries.find(([id]) => id === call)[1] = ['legacy-request', false];
+      localStorage.setItem(key, JSON.stringify(entries));
+      window.legacyCache = localStorage.getItem(key);
+      return openSession(current, 'clean tmp');
+    })()`);
+    await waitFor("document.querySelectorAll('.plan-meta').length === 3", 'legacy saved checklist restored');
+    check('legacy request hidden from visible and accessible text; confirmed models retained', await js(`(() => {
+      const rows = [...document.querySelectorAll('.plan-item.completed')];
+      return localStorage.getItem(PLAN_MODELS_KEY + current) === window.legacyCache &&
+        rows.map(r => r.querySelector('.plan-meta').textContent).join('|') === '12s|12s · Run model: gpt-6.3-astra-served|12s · Run model: gpt-6.3-astra-served' &&
+        rows.every(r => !/legacy-request|Requested model/.test(r.textContent + r.getAttribute('aria-label')));
+    })()`));
+
     // Second run: a model without the capabilities, and leaving the chat while the run waits on approval.
     await js("document.getElementById('modelBtn').click()");
     await waitFor("document.querySelectorAll('#modelList .opt').length > 0", 'model menu again');
@@ -361,7 +366,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("document.getElementById('newChat').click()");
     await sleep(300);
     await js("document.getElementById('input').value = 'second task with partial plan metadata'; document.getElementById('composer').requestSubmit()");
-    await waitFor("document.querySelector('.plan-n')?.textContent === '1 of 3 done' && document.querySelector('.plan-meta')?.textContent === '12s · Requested model: gpt-6.2-sol'", 'earlier checklist snapshot arriving after the next one');
+    await waitFor("document.querySelector('.plan-n')?.textContent === '1 of 3 done' && document.querySelector('.plan-meta')?.textContent === '12s'", 'earlier checklist snapshot arriving after the next one');
     check('late start snapshot restores elapsed time before another update', true);
     await waitFor("!!document.querySelector('.approval')", 'second approval');
     check('unsupported model sends no model_options', mock.lastRun.body.model === 'gpt-6.2-sol' && !('model_options' in mock.lastRun.body));
@@ -370,21 +375,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await waitFor("document.querySelectorAll('#messages .msg').length === 2", 'first chat history');
     await sleep(200);
     check('other chat shows none of the running task', await js("!document.querySelector('#messages .approval, #messages .activity, #messages .thinking') && !document.getElementById('messages').textContent.includes('second task')"));
-    check('other chat does not show worker or review cards', await js("document.querySelector('#agentHandoffs').hidden"));
+    check('no handoff panel in another chat', await js("!document.querySelector('#agentHandoffs, #handoffRows')"));
     check('running chat marked in the list', await js("[...document.querySelectorAll('#sessionList .run-badge')].map(b=>b.textContent).join()") === 'needs approval');
     await js(`[...document.querySelectorAll('#sessionList li')].find(l=>l.title.startsWith(${JSON.stringify(runSession)} + '\\n')).click()`);
     await waitFor("!!document.querySelector('#messages .approval')", 'approval shown again on return');
     check('approval comes back with its chat', true);
-    check('handoff cards return with their chat', await js("document.querySelectorAll('#agentHandoffs [data-state=done]').length === 3"));
+    check('no handoff panel on return', await js("!document.querySelector('#agentHandoffs, #handoffRows')"));
     await js("[...document.querySelectorAll('.approval button')].find(b => b.textContent === 'Allow once').click()");
     await waitFor("[...document.querySelectorAll('.msg.assistant')].some(m => m.textContent.includes('Done (once).'))", 'second final answer');
     check('second run finished in its own chat', await js("document.getElementById('sendBtn').hidden === false") && runSession && runSession !== 's1');
-    const partialPlanReady = "document.querySelectorAll('#messages .plan').length === 1 && [...document.querySelectorAll('.plan-meta')].map(n=>n.textContent).join('|') === '12s · Requested model: gpt-6.2-sol|12s · Requested model: gpt-6.2-sol|Time unavailable · Requested model: gpt-6.2-sol'";
-    await waitFor(partialPlanReady, 'late final checklist with missing timestamp and requested model');
+    const partialPlanReady = "document.querySelectorAll('#messages .plan').length === 1 && [...document.querySelectorAll('.plan-meta')].map(n=>n.textContent).join('|') === '12s|12s|Time unavailable'";
+    await waitFor(partialPlanReady, 'late final checklist with missing timestamp and no model label');
     check('late final checklist does not invent timing or a serving model', true);
     await js("openSession(current, 'second task')");
     await waitFor(partialPlanReady, 'reopened checklist with unconfirmed model');
-    check('reopening preserves the requested label when the model was unconfirmed', true);
+    check('reopening shows only timing when the model was unconfirmed', true);
     await js("[...document.querySelectorAll('#sessionList li')].find(l=>l.textContent.startsWith('First chat')).click()");
     await waitFor("document.querySelectorAll('#messages .msg').length === 2", 'first chat unchanged');
     check('first chat still has only its own messages', await js("!document.getElementById('messages').textContent.includes('Done (')"));
@@ -474,7 +479,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('background subagent keeps running after the reply ends', await js("!!document.querySelector('#messages .subagent .spin')"));
     await waitFor("!!document.querySelector('#messages .subagent .act-err')", 'subagent marked failed');
     check('failed subagent card says it failed', await js("(() => { const c=document.querySelector('#messages .subagent'); return c.querySelector('.act-err').textContent === '✕' && c.querySelector('.sub-foot').textContent.startsWith('Failed: it stopped before finishing'); })()"));
-    await waitFor("document.querySelector('#agentHandoffs [data-state=failed]')?.textContent.includes('Summarize the logs')", 'failed handoff above input');
+    check('failed worker leaves the composer clear', await js("!document.querySelector('#agentHandoffs, #handoffRows')"));
     check('its activity group closes with the problem shown', await js("(() => { const g=[...document.querySelectorAll('#messages .activity')].pop()._parts; return g.done && g.icon.className === 'act-err' && g.title.textContent.includes('1 had problems') && g.last.textContent.startsWith('· Subagent failed'); })()"));
     await waitFor("!!document.querySelector('#subagentList .sa-item.failed')", 'failed subagent in sidebar');
     check('sidebar shows the failed subagent in red', await js("(() => { const i=document.querySelector('#subagentList .sa-item.failed'); return i.querySelector('.sa-goal').textContent === 'Summarize the logs' && i.querySelector('.sa-doing').textContent === 'Failed: it stopped before finishing' && i.querySelector('.sa-meta').textContent.startsWith('Claude Haiku 5.5 · ended'); })()"));

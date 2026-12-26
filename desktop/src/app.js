@@ -116,7 +116,7 @@ async function useBackend(b) {
   current = null; currentSource = null; draftWallpaper = null; $('roNote').hidden = true;
   draftAllowAll = false; syncAllowAll();
   currentTitle = 'New chat';
-  $('messages').replaceChildren(); setWelcome(); renderHandoffs(); void applyBackground();
+  $('messages').replaceChildren(); setWelcome(); void applyBackground();
   $('sessionList').replaceChildren(el('li', 'note', 'Loading chats…'));
   $('subagentList').replaceChildren(el('li', 'sa-empty', 'None running')); $('subagentCount').textContent = '';
   modelOptions = null; usageRoute = null; usageSelectionRevision += 1; goatLimit = null;
@@ -589,7 +589,6 @@ function resetChat(reveal = true) {
   current = null; currentSource = null; $('roNote').hidden = true; rememberChat(null);
   draftAllowAll = false; syncAllowAll();
   void applyBackground();
-  renderHandoffs();
   currentTitle = 'New chat';
   $('messages').replaceChildren(); setWelcome();
   loadSessions();
@@ -646,7 +645,6 @@ async function openSession(id, title, source) {
   openChatWallpaper = chatWallpaper(id);
   draftWallpaper = null;
   void applyBackground();
-  renderHandoffs();
   void pollSubagents();
   $('roNote').hidden = !readOnly(currentSource);
   $('roNote').textContent = readOnly(currentSource) ? `This chat came from ${sourceName(currentSource)}, so Hermes keeps it read-only here. Sending a message starts a new chat.` : '';
@@ -770,9 +768,7 @@ const RUN_INSTRUCTIONS = `REQUIRED in this chat: keep a live todo_list. pxdHerme
 Rule: if the request will take more than one tool call or has 3+ parts, your VERY FIRST response must call todo_list with the full plan before or together with any other tool call. Example first response for "clone X, install, test, report":
   todo_list({"todos":[{"id":"1","content":"Clone X","status":"in_progress"},{"id":"2","content":"Install dependencies","status":"pending"},{"id":"3","content":"Run tests","status":"pending"},{"id":"4","content":"Report results","status":"pending"}]})  + terminal(git clone ...)
 Then, in each later response, when a step is done, call todo_list({"merge":true,"todos":[{"id":"1","content":"Clone X","status":"completed"},{"id":"2","content":"Install dependencies","status":"in_progress"}]}) alongside the next tool call. Before the final answer, mark all items completed (or cancelled). One item in_progress at a time.
-Only skip this for a plain question you can answer without tools, or a single tool call.
-
-When launching an independent agent review via the terminal, prefix the existing command with PXD_AGENT_HANDOFF=review-gpt62 for GPT-6.2 Sol or PXD_AGENT_HANDOFF=review-claude for Claude Code. This only labels work you were already going to do so pxdHermes can show the handoff above the input; do not launch a review just to show a card.`;
+Only skip this for a plain question you can answer without tools, or a single tool call.`;
 const TODO_TOOLS = new Set(['todo_list', 'todo']);
 function parseTodos(content) {
   try {
@@ -807,8 +803,8 @@ function readPlanModels(id) {
 }
 function rememberPlanModels(r) {
   const models = readPlanModels(r.sessionId);
-  const model = r.planModel || r.requestedModel;
-  for (const call of r.planCalls || []) models.set(call, [model, !!r.planModel]);
+  if (!r.planModel) return models;
+  for (const call of r.planCalls || []) models.set(call, [r.planModel, true]);
   try { localStorage.setItem(PLAN_MODELS_KEY + r.sessionId, JSON.stringify([...models].slice(-256))); } catch { /* storage unavailable */ }
   return models;
 }
@@ -857,7 +853,7 @@ function renderPlan(p, snapshots, live, models) {
     const text = el('div', 'plan-step');
     text.append(el('span', 'plan-text', t.content));
     const [model, confirmed] = models.get(t.call) || [];
-    const meta = status === 'completed' ? `${planDuration(t.elapsed)} · ${model ? `${confirmed ? 'Run' : 'Requested'} model: ${model}` : 'Model unavailable'}` : '';
+    const meta = status === 'completed' ? planDuration(t.elapsed) + (confirmed === true && model ? ` · Run model: ${model}` : '') : '';
     if (meta) text.append(el('span', 'plan-meta', meta));
     li.append(mark, text);
     li.setAttribute('aria-label', `${t.content}: ${status.replace('_', ' ')}${meta ? `; ${meta}` : ''}`);
@@ -975,97 +971,6 @@ async function subagentVerdict(row) {
 }
 const SUBAGENT_FAILED_SHOW_S = 10 * 60; // a failed subagent stays in the sidebar this long
 const subCards = new Map(); // subagent id -> its card in a chat; kept up to date after the run's reply ends
-const handoffs = new Map(); // session -> most recent worker and independent review entries
-const REVIEW_MODELS = { 'review-gpt62': 'GPT-6.2 Sol', 'review-claude': 'Claude Code' };
-const HANDOFF_STATES = { running: 'Running', done: 'Done', failed: 'Failed', unknown: 'No result reported' };
-let handoffSnapshot = '';
-function saveHandoff(session, key, next) {
-  const rows = handoffs.get(session) || new Map();
-  rows.set(key, { ...rows.get(key), ...next });
-  while (rows.size > 30) rows.delete(rows.keys().next().value);
-  handoffs.delete(session); handoffs.set(session, rows);
-  while (handoffs.size > 24) handoffs.delete(handoffs.keys().next().value);
-}
-function reviewExit(content) {
-  try {
-    const result = JSON.parse(content);
-    return Number.isInteger(result?.exit_code) ? result.exit_code : null;
-  } catch { return null; }
-}
-async function resolveReview(r, key, ev) {
-  let exit = reviewExit(ev.preview);
-  if (!ev.error && exit === null) {
-    try {
-      const { data } = await H.call('messages', r.sessionId);
-      const result = data?.findLast(m => m.role === 'tool' && m.tool_call_id === ev.tool_call_id);
-      exit = reviewExit(result?.content);
-    } catch { /* no verified result */ }
-  }
-  if (!handoffs.get(r.sessionId)?.has(key)) return;
-  saveHandoff(r.sessionId, key, { state: ev.error || (exit !== null && exit !== 0) ? 'failed' : exit === 0 ? 'done' : 'unknown' });
-  if (runVisible(r)) renderHandoffs();
-}
-function renderHandoffs() {
-  const rows = [...(handoffs.get(current)?.values() || [])].reverse();
-  rows.sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running'));
-  const snapshot = JSON.stringify(rows);
-  if (snapshot === handoffSnapshot) return;
-  handoffSnapshot = snapshot;
-  $('agentHandoffs').hidden = !rows.length;
-  $('handoffRows').replaceChildren(...rows.map(({ goal, model, state }) => {
-    const li = el('li'); li.dataset.state = state;
-    const label = el('span', 'handoff-goal', goal); label.title = goal;
-    li.append(label, el('span', 'handoff-model', model || 'Model not reported'), el('span', 'handoff-state', HANDOFF_STATES[state]));
-    return li;
-  }));
-}
-async function syncComposerWorkers(rows, now) {
-  for (const row of rows) {
-    const session = row.parent_session_id;
-    if (!session) continue;
-    const key = `worker:${row.id}`;
-    const old = handoffs.get(session)?.get(key);
-    if (old?.state === 'done' || old?.state === 'failed') continue;
-    if (session !== current && !old) continue;
-    const run = activeRun?.sessionId === session ? activeRun : lastRun?.sessionId === session ? lastRun : null;
-    const live = !row.ended_at && now - Number(row.last_active || row.started_at || 0) < SUBAGENT_STALE_S;
-    if (!old && !live && !(row.ended_at && run && Number(row.started_at) >= run.startedAt - 5)) continue;
-    let state = live ? 'running' : 'unknown';
-    if (row.ended_at) {
-      const verdict = await subagentVerdict(row);
-      state = verdict === 'failed' ? 'failed' : subVerdicts.get(row.id) === 'ok' && row.end_reason === 'agent_close' ? 'done' : 'unknown';
-    }
-    if (['done', 'failed'].includes(handoffs.get(session)?.get(key)?.state)) continue;
-    saveHandoff(session, key, { goal: subagentGoal(row), model: row.model ? modelName(row.model) : old?.model, state });
-  }
-  renderHandoffs();
-}
-function trackHandoffEvent(r, ev) {
-  let key;
-  if (ev.event === 'subagent.start' || ev.event === 'subagent.complete') {
-    // A provisional start cannot be joined to the polled child reliably.
-    // Wait for the child session ID so the two transports never add duplicate rows.
-    if (!ev.child_session_id) return;
-    key = `worker:${ev.child_session_id}`;
-    const old = handoffs.get(r.sessionId)?.get(key);
-    const goal = ev.goal || old?.goal || (ev.event === 'subagent.start' ? ev.preview : '') || 'Delegated task';
-    const model = ev.model ? modelName(ev.model) : old?.model;
-    const state = ev.event === 'subagent.complete'
-      ? /^(ok|success|completed|done)$/i.test(ev.status) ? 'done' : ev.status ? 'failed' : 'unknown'
-      : old?.state || 'running';
-    saveHandoff(r.sessionId, key, { goal: shortDetail(goal), model, state });
-  } else if (ev.tool === 'terminal' && (ev.event === 'tool.started' || ev.event === 'tool.completed')) {
-    key = `review:${r.runId}:${ev.tool_call_id || 'untracked'}`;
-    if (ev.event === 'tool.started') {
-      const label = /^PXD_AGENT_HANDOFF=(review-gpt62|review-claude)\s/.exec(ev.preview || '')?.[1];
-      if (label) saveHandoff(r.sessionId, key, { goal: 'Independent review', model: REVIEW_MODELS[label], state: 'running', reviewRun: r.runId });
-    } else if (ev.tool_call_id && handoffs.get(r.sessionId)?.has(key)) {
-      // Never copy review arguments or output into the composer.
-      void resolveReview(r, key, ev);
-    }
-  }
-  if (key && runVisible(r)) renderHandoffs();
-}
 async function pollSubagents() {
   if (subPolling) return; subPolling = true;
   try {
@@ -1081,7 +986,6 @@ async function pollSubagents() {
     const doingMap = new Map(live.map((r, i) => [r.id, doing[i]]));
     syncRunSubagents(rows, doingMap);
     await updateSubCards(rows, doingMap);
-    await syncComposerWorkers(rows, now);
   } catch { /* offline: keep the last list */ }
   finally { subPolling = false; }
 }
@@ -1794,7 +1698,7 @@ $('composer').onsubmit = async (e) => {
   sending = true;
   const thinking = makeStatus();
   try {
-    if (current && readOnly(currentSource)) { current = null; currentSource = null; draftAllowAll = false; syncAllowAll(); draftWallpaper = null; $('roNote').hidden = true; $('messages').replaceChildren(); renderHandoffs(); }
+    if (current && readOnly(currentSource)) { current = null; currentSource = null; draftAllowAll = false; syncAllowAll(); draftWallpaper = null; $('roNote').hidden = true; $('messages').replaceChildren(); }
     if (!current) {
       const s = await H.call('createSession');
       const wallpaper = cfg.bgRandom === true ? draftWallpaper || randomBackground(effectiveBackground()) : null;
@@ -1823,7 +1727,7 @@ $('composer').onsubmit = async (e) => {
       clearImageDraft();
     }
     rememberChat({ id: sessionId, runId: run.run_id });
-    activeRun = { runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, requestedModel: requested?.model || '', model: requested?.model || modelOptions?.model || '' };
+    activeRun = { runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: requested?.model || modelOptions?.model || '' };
     sending = false;
     setBusy(true);
     await H.stream(run.run_id);
@@ -1846,10 +1750,6 @@ function finishRun() {
   const done = activeRun;
   if (done && lastChat()?.id === done.sessionId) rememberChat({ runId: null });
   if (done) { done.endedAt = Date.now() / 1000; lastRun = done; setTimeout(pollSubagents, 300); }
-  if (done) {
-    for (const row of handoffs.get(done.sessionId)?.values() || []) if (row.reviewRun === done.runId && row.state === 'running') row.state = 'unknown';
-    renderHandoffs();
-  }
   if (done?.plan) renderPlan(done.plan, done.plan._snapshots, false, done.planModels);
   if (done) for (const { row } of done.tools.values()) {
     if (row.dataset.toolState === 'Running') row.dataset.toolState = 'No result reported';
@@ -1863,7 +1763,6 @@ function finishRun() {
 H.onRunEvent((runId, ev) => {
   const r = activeRun;
   if (!r || r.runId !== runId) return;
-  trackHandoffEvent(r, ev);
   if (ev.event === 'run.completed') {
     r.planModel = typeof ev.runtime?.model === 'string' ? ev.runtime.model.trim() : '';
     if (r.planCalls?.size) r.planModels = rememberPlanModels(r);
