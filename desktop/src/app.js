@@ -1472,7 +1472,7 @@ async function loadGoatLimit() {
   renderUsage();
 }
 const pctOf = (w) => Math.max(0, Math.min(100, Math.round(w.used_percent)));
-const winLabel = (w) => (/session/i.test(w.label) ? '5h' : /week/i.test(w.label) ? 'Week' : w.label);
+const winLabel = (w) => (/session|\b5[ -]?h(?:ours?)?\b/i.test(w.label) ? '5h' : /week/i.test(w.label) ? 'Week' : w.label);
 const isGoatProvider = (provider) => provider === 'commandcode' || provider === 'commandcode-anthropic';
 function usageSelection() {
   return JSON.stringify([cfg.model?.provider || '', cfg.model?.model || '']);
@@ -1506,7 +1506,8 @@ function renderUsage() {
   const planName = rows.find((r) => r.plan === plan)?.name || PROVIDER_NAMES[provider] || provider;
   box.replaceChildren();
   box.hidden = !rows.length;
-  const tips = []; const lines = []; let top = -1;
+  const tips = []; const lines = [];
+  const levels = { outer: null, inner: null };
   for (const r of rows) {
     const shown = r.plan === plan;
     const row = el('div', 'plan-row');
@@ -1514,7 +1515,9 @@ function renderUsage() {
     if (r.windows) {
       if (!r.windows.length) { row.append(el('span', 'plan-note', 'no usage reported yet')); if (shown) lines.push(`${r.name}: no usage reported yet`); }
       for (const w of r.windows) {
-        const pct = pctOf(w); if (shown) top = Math.max(top, pct);
+        const pct = pctOf(w);
+        if (shown && winLabel(w) === '5h') levels.outer = pct;
+        if (shown && winLabel(w) === 'Week') levels.inner = pct;
         const item = el('div', `usage-item ${usageLevel(pct)}`);
         const bar = el('span', 'usage-bar'); const fill = el('span', 'usage-fill'); fill.style.width = `${pct}%`; bar.append(fill);
         item.append(el('span', 'usage-lbl', winLabel(w)), bar, el('span', 'usage-pct', `${pct}%`));
@@ -1527,22 +1530,26 @@ function renderUsage() {
       const chip = el('span', `plan-chip ${r.goat === 'limited' ? 'full' : r.goat === 'ok' ? 'green' : 'none'}`, txt);
       chip.title = 'CommandCode does not report usage percentages, only when its 5-hour limit is hit.';
       row.append(chip); if (shown) lines.push(`Goat: ${txt}`);
-      if (shown && r.goat === 'limited') top = 100;
+      if (shown && r.goat === 'limited') levels.outer = 100;
     }
     box.append(row);
   }
   ring.hidden = !provider && !rows.length;
-  if (top < 0) {
-    ring.className = 'usage-ring none';
-    ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', '0 100');
-  } else {
-    ring.className = `usage-ring ${usageLevel(top)}`;
-    ring.querySelector('.ring-fill').setAttribute('stroke-dasharray', `${top} 100`);
+  for (const [side, pct] of Object.entries(levels)) {
+    const arc = ring.querySelector(`.${side}`);
+    arc.setAttribute('class', `${side} ${pct === null ? 'none' : usageLevel(pct)}`);
+    arc.querySelector('.ring-fill').setAttribute('stroke-dasharray', `${pct ?? 0} 100`);
   }
+  const empty = levels.outer === null && levels.inner === null;
+  ring.className = empty ? 'usage-ring none' : plan === 'commandcode' ? 'usage-ring full' : 'usage-ring';
   if (!lines.length) lines.push(planName ? `${planName}: no plan usage reported` : 'Plan usage unavailable');
+  if (!empty && plan !== 'commandcode') {
+    const value = pct => pct === null ? 'unavailable' : `${pct}%`;
+    lines.unshift(`${planName}: Outer 5h ${value(levels.outer)}, Inner weekly ${value(levels.inner)}`);
+  }
   if (estimated) lines.push('Likely fallback; not yet confirmed by Hermes.');
   ring.title = lines.join('\n');
-  const accessibleUsage = top < 0 || plan === 'commandcode' ? lines[0] : `${planName} usage ${top}%`;
+  const accessibleUsage = lines[0];
   ring.setAttribute('aria-label', estimated ? `Likely fallback: ${accessibleUsage}` : accessibleUsage);
   tips.sort((a, b) => b.pct - a.pct);
   warn.hidden = !tips.length;

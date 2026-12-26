@@ -388,15 +388,15 @@ details.plat summary { cursor: pointer; color: var(--accent2); font-size: 13px; 
 .plan-chip.full { background: rgba(229,115,95,0.16); color: #f3b3a6; }
 .plan-chip.none { background: rgba(255,255,255,0.06); color: var(--faint); }
 .usage[hidden] { display: none; }
-.usage-ring { width: 30px; height: 30px; padding: 5px; border: none; border-radius: 8px; background: transparent; display: inline-flex; cursor: pointer; }
+.usage-ring { width: 30px; height: 30px; padding: 2px; flex-shrink: 0; border: none; border-radius: 8px; background: transparent; display: inline-flex; cursor: pointer; }
 .usage-ring[hidden] { display: none; }
 .usage-ring:hover { background: rgba(255,255,255,0.06); }
-.usage-ring svg { width: 20px; height: 20px; transform: rotate(-90deg); }
-.usage-ring circle { fill: none; stroke-width: 3; }
+.usage-ring svg { width: 26px; height: 26px; transform: rotate(-90deg); }
+.usage-ring circle { fill: none; stroke-width: 2.6; }
 .usage-ring .ring-track { stroke: rgba(255,255,255,0.12); }
-.usage-ring .ring-fill { stroke: #6fbf73; stroke-linecap: round; transition: stroke-dasharray .4s; }
-.usage-ring.yellow .ring-fill { stroke: #e0b341; }
-.usage-ring.red .ring-fill, .usage-ring.full .ring-fill { stroke: #e5735f; }
+.usage-ring .ring-fill { stroke: #6fbf73; stroke-linecap: butt; }
+.usage-ring .yellow .ring-fill { stroke: #e0b341; }
+.usage-ring .red .ring-fill, .usage-ring .full .ring-fill { stroke: #e5735f; }
 .usage-item { display: inline-flex; align-items: center; gap: 5px; cursor: default; }
 .usage-bar { width: 70px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.1); overflow: hidden; }
 .usage-fill { display: block; height: 100%; border-radius: 3px; background: #6fbf73; }
@@ -425,7 +425,7 @@ details.plat summary { cursor: pointer; color: var(--accent2); font-size: 13px; 
 .plan.live .plan-item.in_progress .plan-mark { border-top-color: transparent; animation: plan-spin .9s linear infinite; }
 @keyframes plan-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .plan.live .plan-item.in_progress .plan-mark { animation: none; border-top-color: var(--accent); } }
-.usage-ring.none .ring-track { stroke-dasharray: 3 3; }
+.usage-ring .none .ring-track { stroke-dasharray: 3 3; }
 .sa-item.failed .sa-dot { background: var(--danger); box-shadow: none; animation: none; }
 .sa-item.failed .sa-doing { color: var(--danger); }
 

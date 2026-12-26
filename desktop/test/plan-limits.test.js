@@ -64,7 +64,24 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
   check('ChatGPT Pro shows Week 85%', rows[0]?.textContent.includes('85%'));
   check('Goat row says limit reached', /5-hour limit reached/.test(rows[1]?.textContent || ''));
   const ring = d.getElementById('usageRing');
-  check('ring uses estimated ChatGPT Pro when Goat is limited', ring.getAttribute('aria-label') === 'Likely fallback: ChatGPT Pro usage 85%' && ring.querySelector('.ring-fill').getAttribute('stroke-dasharray') === '85 100');
+  const arc = side => ring.querySelector(`.${side} .ring-fill`)?.getAttribute('stroke-dasharray');
+  const label = 'ChatGPT Pro: Outer 5h 20%, Inner weekly 85%';
+  check('estimated rings use the correct windows', ring.getAttribute('aria-label') === `Likely fallback: ${label}` && arc('outer') === '20 100' && arc('inner') === '85 100');
+  const windows = pro.usage.windows;
+  pro.usage.windows = [windows[1]];
+  await refreshGoat();
+  check('weekly only clears outer', arc('outer') === '0 100' && !!ring.querySelector('.outer.none') && arc('inner') === '85 100' && ring.title.includes('Outer 5h unavailable'));
+  pro.usage.windows = [{ ...windows[0], label: '5-hour', used_percent: 0 }];
+  await refreshGoat();
+  check('zero is not unavailable', arc('outer') === '0 100' && !!ring.querySelector('.outer.green') && !!ring.querySelector('.inner.none') && arc('inner') === '0 100');
+  pro.usage.windows = [windows[1], { ...windows[0], used_percent: 100 }];
+  await refreshGoat();
+  check('order and thresholds independent', !!ring.querySelector('.outer.full') && !!ring.querySelector('.inner.red') && arc('outer') === '100 100' && arc('inner') === '85 100');
+  pro.usage.windows = [{ ...windows[0], used_percent: null }, { ...windows[1], used_percent: '85' }];
+  await refreshGoat();
+  check('invalid readings clear both arcs', ring.querySelectorAll('g.none').length === 2 && arc('outer') === '0 100' && arc('inner') === '0 100');
+  pro.usage.windows = windows;
+  await refreshGoat();
   check('ring tooltip shows only the displayed plan', /ChatGPT Pro/.test(ring.title) && !/Goat/.test(ring.title));
   const warn = d.getElementById('usageWarn');
   check('Goat limit does not appear in the banner', !/Goat/.test(warn.textContent));
@@ -77,6 +94,7 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
   OPTIONS.providers[1].authenticated = false;
   await refreshGoat();
   check('limited Goat without ChatGPT announces status, not percent', ring.classList.contains('full') && /5-hour limit reached/.test(ring.getAttribute('aria-label')) && !/%/.test(ring.getAttribute('aria-label')));
+  check('Goat limit fills only the outer arc', arc('outer') === '100 100' && arc('inner') === '0 100' && !!ring.querySelector('.inner.none'));
   OPTIONS.providers[1].usage.windows[1].used_percent = 20;
   await refreshGoat();
   check('Goat remains visible in the menu and ring without showing a banner',
@@ -104,8 +122,9 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
     onEvent(runId, { event: 'run.completed', output: 'Done', runtime: { provider } });
   };
   await complete('openai-codex', 'run_10');
-  check('served ChatGPT wins even if the Goat log has not updated', ring.getAttribute('aria-label') === 'ChatGPT Pro usage 85%');
+  check('served ChatGPT wins even if the Goat log has not updated', ring.getAttribute('aria-label') === label);
   await complete('openrouter', 'run_11');
+  check('switching provider clears both previous readings', ring.querySelectorAll('g.none').length === 2 && arc('outer') === '0 100' && arc('inner') === '0 100');
   check('unmetered fallback does not borrow either plan', ring.classList.contains('none') && ring.title.includes('openrouter') && !/Goat|ChatGPT/.test(ring.title));
   await complete(undefined, 'run_12');
   check('missing runtime falls back to the selection, not the prior reply', ring.classList.contains('none') && ring.title.includes('Goat: OK'));

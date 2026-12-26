@@ -312,7 +312,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('reply pill shows the reported run token total', await js("[...document.querySelectorAll('.turn.assistant .msg-bar .model-pill')].pop().textContent.endsWith(' · ' + (1234).toLocaleString() + ' tokens')"));
     check('model pill omits unverified token totals', await js("[undefined, {}, {total_tokens: 0}, {total_tokens: '1234'}, {total_tokens: -5}, {input_tokens: 1200, output_tokens: 34}].every(usage => !replyModelPill('gpt-6.3-astra-served', usage).textContent.includes('tokens')) && replyModelPill(undefined, {total_tokens: 1234}).textContent.startsWith('Model unconfirmed · ')"));
     check("usage bars shown", await js("[...document.querySelectorAll('#usage .usage-item')].map(i=>i.textContent).join('|')") === "5h6%|Week85%");
-    check('usage ring always shown, filled to the busiest window', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('red') && r.querySelector('.ring-fill').getAttribute('stroke-dasharray') === '85 100' && r.title.includes('Weekly: 85% used'); })()"));
+    check('outer 5h and inner weekly arcs have distinct radii, values and colors', await js(`(() => {
+      const r = document.getElementById('usageRing');
+      const a = r.querySelector('.outer .ring-fill'), b = r.querySelector('.inner .ring-fill');
+      return !r.hidden && a.r.baseVal.value > b.r.baseVal.value && getComputedStyle(a).stroke !== getComputedStyle(b).stroke &&
+        a.getAttribute('stroke-dasharray') === '6 100' && b.getAttribute('stroke-dasharray') === '85 100' && r.title.includes('Inner weekly 85%');
+    })()`));
     await js("document.getElementById('usageRing').click()");
     check('usage ring opens the menu with the full bars', await js("!document.getElementById('modelMenu').hidden && !document.getElementById('usage').hidden"));
     await js("document.body.click()");
