@@ -477,7 +477,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await js("chooseModel({ provider: 'commandcode-anthropic', model: 'claude-sonnet-5-5' })");
     check('Claude ids read as versions', await js("document.getElementById('modelLabel').textContent") === 'Claude Sonnet 5.5');
     // Both plans remain in the menu, but the ring follows the serving plan.
-    check('usage ring does not borrow ChatGPT usage for a CommandCode model', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('none') && r.title.includes('Goat: status unknown') && !r.title.includes('ChatGPT Plus'); })()"));
+    check('usage ring does not borrow ChatGPT usage for a CommandCode model', await js("(() => { const r=document.getElementById('usageRing'); return !r.hidden && r.classList.contains('none') && r.title.includes('Goat: status unknown') && !r.title.includes('ChatGPT Pro'); })()"));
     check('Claude on CommandCode offers Reasoning only', await js("!document.getElementById('reasoningMode').closest('[hidden]') && !!document.getElementById('speedMode').closest('[hidden]')") || await js("document.getElementById('speedMode').disabled || document.getElementById('speedMode').closest('label,div').hidden"));
     const wallpaper = "JSON.stringify([document.querySelector('#bgLayer').dataset.scene, document.querySelector('#bgLayer').style.backgroundImage])";
     const defaultWallpaper = await js(wallpaper);

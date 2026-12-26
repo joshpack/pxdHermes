@@ -1329,22 +1329,25 @@ const NOT_USABLE = {
 };
 const LOCKED_KEY = 'pxdHermes.lockedModels.v1';
 function learnedLocked() { try { return JSON.parse(localStorage.getItem(LOCKED_KEY) || '{}') || {}; } catch { return {}; } }
+// Keep old Plus refusals separate from the upgraded account's catalog.
+const lockScope = (provider) => provider === 'openai-codex' ? `${provider}:pro` : provider;
 function lockModel(provider, model) {
   if (!provider || !model) return;
-  const l = learnedLocked(); l[provider] = [...new Set([...(l[provider] || []), model])];
+  const key = lockScope(provider);
+  const l = learnedLocked(); l[key] = [...new Set([...(l[key] || []), model])];
   localStorage.setItem(LOCKED_KEY, JSON.stringify(l));
 }
-const PROVIDER_NAMES = { 'claude-code': 'Claude Code', 'commandcode-anthropic': 'CommandCode · Claude', commandcode: 'CommandCode · open models', 'openai-codex': 'ChatGPT Plus' };
+const PROVIDER_NAMES = { 'claude-code': 'Claude Code', 'commandcode-anthropic': 'CommandCode · Claude', commandcode: 'CommandCode · open models', 'openai-codex': 'ChatGPT Pro' };
 const provName = (p) => PROVIDER_NAMES[p?.slug] || p?.name || '';
 const PROVIDER_ORDER = ['commandcode-anthropic', 'openai-codex', 'commandcode'];
 function availableModels() {
   const groups = []; const learned = learnedLocked();
   for (const p of modelOptions?.providers || []) {
     if (!p.authenticated || !(p.models || []).length) continue;
-    const bad = new Set([...(p.unavailable_models || []), ...(NOT_USABLE[p.slug] || []), ...(learned[p.slug] || [])]);
+    const bad = new Set([...(p.unavailable_models || []), ...(NOT_USABLE[p.slug] || []), ...(learned[lockScope(p.slug)] || [])]);
     // CommandCode serves Claude only over its Anthropic route, which has its own group.
     const models = p.models.filter((m) => !bad.has(m) && !(p.slug === 'commandcode' && /^claude-/i.test(m)));
-    if (models.length) groups.push({ provider: p.slug, name: PROVIDER_NAMES[p.slug] || p.name, current: p.is_current, models });
+    if (models.length) groups.push({ provider: p.slug, name: provName(p), current: p.is_current, models });
   }
   const rank = (g) => (g.current ? -1 : PROVIDER_ORDER.includes(g.provider) ? PROVIDER_ORDER.indexOf(g.provider) : PROVIDER_ORDER.length);
   groups.sort((a, b) => rank(a) - rank(b));
@@ -1484,7 +1487,7 @@ function planRows() {
   const rows = [];
   const codex = provs.find((p) => p.slug === 'openai-codex');
   const cw = (codex?.usage?.windows || []).filter((w) => typeof w.used_percent === 'number' && w.resets_at);
-  if (codex) rows.push({ plan: 'openai-codex', name: 'ChatGPT Plus', windows: cw });
+  if (codex) rows.push({ plan: codex.slug, name: provName(codex), windows: cw });
   const goatLive = goatLimit?.state === 'limited' && goatLimit.resets_at && Date.parse(goatLimit.resets_at) > Date.now();
   if (goatLimit || provs.some((p) => isGoatProvider(p.slug))) rows.push({ plan: 'commandcode', name: 'Goat', goat: goatLimit ? (goatLive ? 'limited' : 'ok') : 'unknown', resets_at: goatLive ? goatLimit.resets_at : null });
   return rows;

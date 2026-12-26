@@ -1,4 +1,4 @@
-// DOM-level check of the plan limits (ChatGPT Plus + Goat) and reopening the last chat after a restart.
+// DOM-level check of the plan limits (ChatGPT Pro + Goat) and reopening the last chat after a restart.
 'use strict';
 const fs = require('fs'); const path = require('path');
 const { JSDOM } = require('jsdom');
@@ -41,24 +41,31 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL'} ${l}`);
 (async () => {
   const errs = []; w.addEventListener('error', (e) => errs.push(e.message));
-  let refreshGoat, pickModel;
+  let refreshGoat, pickModel, groups, lock;
+  w.localStorage.setItem('pxdHermes.lockedModels.v1', JSON.stringify({ 'openai-codex': ['gpt-6.3-astra-900k'] }));
   try {
     const logos = path.join(src, 'logos.js');
     if (fs.existsSync(logos)) w.eval(fs.readFileSync(logos, 'utf8').replace('"use strict";', '').replace('const LOGOS', 'var LOGOS').replace(/if \(typeof module[^\n]*/, ''));
     w.eval(fs.readFileSync(path.join(src, 'allow-all.js'), 'utf8'));
-    [refreshGoat, pickModel] = w.eval(`${fs.readFileSync(path.join(src, 'app.js'), 'utf8')}\n;[loadGoatLimit, chooseModel]`);
+    [refreshGoat, pickModel, groups, lock] = w.eval(`${fs.readFileSync(path.join(src, 'app.js'), 'utf8')}\n;[loadGoatLimit, chooseModel, availableModels, lockModel]`);
   } catch (e) { errs.push(e.message); }
   await sleep(400);
   const d = w.document;
+  const pro = OPTIONS.providers[1];
+  pro.models.push('gpt-6.3-astra-900k', 'blocked');
+  pro.unavailable_models = ['blocked'];
+  check('Pro picker respects gateway exclusions but not stale Plus locks', groups()[0].name === 'ChatGPT Pro' && groups()[0].models.join() === 'gpt-6.2-sol,gpt-6.3-astra-900k');
+  lock(pro.slug, 'gpt-6.3-astra-900k');
+  check('new Pro refusal still hides the model', groups()[0].models.join() === 'gpt-6.2-sol');
   const rows = [...d.querySelectorAll('#usage .plan-row')];
   check('two plan rows', rows.length === 2);
-  check('ChatGPT Plus row first', rows[0]?.querySelector('.plan-name')?.textContent === 'ChatGPT Plus');
-  check('ChatGPT Plus shows 5h 20%', /5h\s*20%/.test(rows[0]?.textContent.replace(/\s+/g, ' ') || '') || rows[0]?.textContent.includes('20%'));
-  check('ChatGPT Plus shows Week 85%', rows[0]?.textContent.includes('85%'));
+  check('ChatGPT Pro row first', rows[0]?.querySelector('.plan-name')?.textContent === 'ChatGPT Pro');
+  check('ChatGPT Pro shows 5h 20%', /5h\s*20%/.test(rows[0]?.textContent.replace(/\s+/g, ' ') || '') || rows[0]?.textContent.includes('20%'));
+  check('ChatGPT Pro shows Week 85%', rows[0]?.textContent.includes('85%'));
   check('Goat row says limit reached', /5-hour limit reached/.test(rows[1]?.textContent || ''));
   const ring = d.getElementById('usageRing');
-  check('ring uses estimated ChatGPT Plus when Goat is limited', ring.getAttribute('aria-label') === 'Likely fallback: ChatGPT Plus usage 85%' && ring.querySelector('.ring-fill').getAttribute('stroke-dasharray') === '85 100');
-  check('ring tooltip shows only the displayed plan', /ChatGPT Plus/.test(ring.title) && !/Goat/.test(ring.title));
+  check('ring uses estimated ChatGPT Pro when Goat is limited', ring.getAttribute('aria-label') === 'Likely fallback: ChatGPT Pro usage 85%' && ring.querySelector('.ring-fill').getAttribute('stroke-dasharray') === '85 100');
+  check('ring tooltip shows only the displayed plan', /ChatGPT Pro/.test(ring.title) && !/Goat/.test(ring.title));
   const warn = d.getElementById('usageWarn');
   check('Goat limit does not appear in the banner', !/Goat/.test(warn.textContent));
   OPTIONS.providers[1].usage.windows[1].used_percent = 20;
@@ -66,7 +73,7 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
   check('Goat limit alone leaves the banner hidden', warn.hidden && warn.textContent === '');
   OPTIONS.providers[1].usage.windows[1].used_percent = 85;
   await refreshGoat();
-  check('banner also warns about weekly 85%', /85% of your weekly limit on ChatGPT Plus/.test(warn.textContent));
+  check('banner also warns about weekly 85%', /85% of your weekly limit on ChatGPT Pro/.test(warn.textContent));
   OPTIONS.providers[1].authenticated = false;
   await refreshGoat();
   check('limited Goat without ChatGPT announces status, not percent', ring.classList.contains('full') && /5-hour limit reached/.test(ring.getAttribute('aria-label')) && !/%/.test(ring.getAttribute('aria-label')));
@@ -97,7 +104,7 @@ const results = []; const check = (l, ok) => results.push(`${ok ? 'PASS' : 'FAIL
     onEvent(runId, { event: 'run.completed', output: 'Done', runtime: { provider } });
   };
   await complete('openai-codex', 'run_10');
-  check('served ChatGPT wins even if the Goat log has not updated', ring.getAttribute('aria-label') === 'ChatGPT Plus usage 85%');
+  check('served ChatGPT wins even if the Goat log has not updated', ring.getAttribute('aria-label') === 'ChatGPT Pro usage 85%');
   await complete('openrouter', 'run_11');
   check('unmetered fallback does not borrow either plan', ring.classList.contains('none') && ring.title.includes('openrouter') && !/Goat|ChatGPT/.test(ring.title));
   await complete(undefined, 'run_12');
