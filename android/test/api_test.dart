@@ -42,6 +42,28 @@ void main() {
     await expectLater(bad.sessions(), throwsA(predicate((e) => e is HermesError && e.status == 401)));
   });
 
+  test('approval does not post for stale, conflicting or duplicate controls', () async {
+    var posts = 0;
+    Map<dynamic, dynamic> control = {'kind': 'approval', 'prompt_id': 'r1', 'choices': ['deny']};
+    var copies = 1;
+    final api = HermesApi(HermesConfig(baseUrl: 'https://h.example', apiKey: 'k'), MockClient((req) async {
+      if (req.method == 'POST') {
+        posts++;
+        return http.Response('{}', 200);
+      }
+      return http.Response(jsonEncode({'run_id': 'run_1', 'execution_generation': 3,
+        'pending_controls': List.filled(copies, control)}), 200);
+    }));
+    await expectLater(api.approve('run_1', 'once', 'r1'), throwsA(isA<HermesError>()));
+    await expectLater(api.approve('run_1', 'deny', 'stale'), throwsA(isA<HermesError>()));
+    control['request_id'] = 'another';
+    await expectLater(api.approve('run_1', 'deny', 'r1'), throwsA(isA<HermesError>()));
+    control.remove('request_id');
+    copies = 2;
+    await expectLater(api.approve('run_1', 'deny', 'r1'), throwsA(isA<HermesError>()));
+    expect(posts, 0);
+  });
+
   test('run event stream yields events in order', () async {
     final client = MockClient.streaming((req, _) async {
       final frames = [

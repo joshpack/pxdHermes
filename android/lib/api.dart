@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'connections.dart';
+
 class HermesConfig {
   String baseUrl;
   String apiKey;
@@ -52,6 +54,8 @@ class HermesApi {
   final HermesConfig cfg;
   final http.Client _client;
   HermesApi(this.cfg, [http.Client? client]) : _client = client ?? http.Client();
+
+  Connections get connections => Connections(_call);
 
   Map<String, String> headers([Map<String, String> extra = const {}]) => {
         'Content-Type': 'application/json',
@@ -103,8 +107,43 @@ class HermesApi {
   Future<String> startRun(String sessionId, String input) async =>
       (await _call('POST', '/v1/runs', {'input': input, 'session_id': sessionId}) as Map)['run_id'] as String;
   Future<void> stopRun(String runId) => _call('POST', '/v1/runs/${_e(runId)}/stop', {});
-  Future<void> approve(String runId, String choice, String? requestId) => _call(
-      'POST', '/v1/runs/${_e(runId)}/approval', {'choice': choice, 'request_id': ?requestId});
+  Future<void> approve(String runId, String choice, String? requestId, {int? expectedGeneration}) async {
+    if (requestId == null || requestId.trim().isEmpty) {
+      throw HermesError(0, 'Approval request ID is missing.');
+    }
+    if (!const {'once', 'session', 'always', 'deny'}.contains(choice)) {
+      throw HermesError(0, 'Unsupported approval choice.');
+    }
+    final path = '/v1/runs/${_e(runId)}';
+    final projection = await _call('GET', path);
+    if (projection is! Map || projection['run_id'] != runId) {
+      throw HermesError(0, 'Could not verify the pending approval.');
+    }
+    final generation = projection['execution_generation'];
+    final controls = projection['pending_controls'];
+    if (generation is! int || generation < 1 || controls is! List ||
+        (expectedGeneration != null && expectedGeneration != generation)) {
+      throw HermesError(0, 'Could not verify the pending approval.');
+    }
+    final matching = controls.whereType<Map>().where((control) =>
+        control['kind'] == 'approval' &&
+        (control['prompt_id'] == requestId || control['request_id'] == requestId)).toList();
+    if (matching.length != 1) throw HermesError(0, 'That approval is no longer available.');
+    final control = matching.single;
+    final promptId = control['prompt_id'];
+    final alias = control['request_id'];
+    final choices = control['choices'];
+    if ((promptId != null && promptId != requestId) ||
+        (alias != null && alias != requestId) ||
+        choices is! List || !choices.contains(choice)) {
+      throw HermesError(0, 'That approval is no longer available.');
+    }
+    await _call('POST', '$path/approval', {
+      'choice': choice,
+      'request_id': requestId,
+      'execution_generation': generation,
+    });
+  }
   Future<List> jobs() async => _list(await _call('GET', '/api/jobs?include_disabled=true'), 'jobs');
   Future<void> createJob(String name, String schedule, String prompt) =>
       _call('POST', '/api/jobs', {'name': name, 'schedule': schedule, 'prompt': prompt});

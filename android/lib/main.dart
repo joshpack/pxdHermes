@@ -4,29 +4,77 @@ import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
+import 'appearance.dart';
+import 'connections_page.dart';
 
 const accent = Color(0xFFE0B341);
 const _storage = FlutterSecureStorage();
 
 void main() => runApp(const PxdHermesApp());
 
-class PxdHermesApp extends StatelessWidget {
+class PxdHermesApp extends StatefulWidget {
   const PxdHermesApp({super.key});
+  @override
+  State<PxdHermesApp> createState() => _PxdHermesAppState();
+}
+
+class _PxdHermesAppState extends State<PxdHermesApp> {
+  Color selectedAccent = accent;
+  String wallpaper = 'none';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAppearance();
+  }
+
+  Future<void> _loadAppearance() async {
+    final color = int.tryParse(await _storage.read(key: 'accent') ?? '');
+    final id = await _storage.read(key: 'wallpaper');
+    if (!mounted) return;
+    setState(() {
+      if (color != null && color >= 0xff000000 && color <= 0xffffffff) selectedAccent = Color(color);
+      if (appearanceWallpapers.any((choice) => choice.id == id)) wallpaper = id!;
+    });
+  }
+
+  Future<void> _appearance(BuildContext context) => Navigator.of(context).push<void>(
+    MaterialPageRoute(builder: (_) => StatefulBuilder(builder: (context, refresh) => Scaffold(
+      appBar: AppBar(title: const Text('Appearance')),
+      body: Padding(padding: const EdgeInsets.all(16), child: AppearancePreferences(
+        accentColor: selectedAccent,
+        wallpaperId: wallpaper,
+        reduceMotion: MediaQuery.disableAnimationsOf(context),
+        onAccentChanged: (value) {
+          setState(() => selectedAccent = value);
+          refresh(() {});
+          unawaited(_storage.write(key: 'accent', value: value.toARGB32().toString()));
+        },
+        onWallpaperChanged: (value) {
+          setState(() => wallpaper = value);
+          refresh(() {});
+          unawaited(_storage.write(key: 'wallpaper', value: value));
+        },
+      )),
+    ))),
+  );
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'pxd Hermes',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: accent, brightness: Brightness.dark, primary: accent),
+          colorScheme: ColorScheme.fromSeed(seedColor: selectedAccent, brightness: Brightness.dark, primary: selectedAccent),
           scaffoldBackgroundColor: const Color(0xFF14161A),
           useMaterial3: true,
         ),
-        home: const Home(),
+        home: Home(wallpaper: wallpaper, onAppearance: _appearance),
       );
 }
 
 class Home extends StatefulWidget {
-  const Home({super.key});
+  final String wallpaper;
+  final Future<void> Function(BuildContext) onAppearance;
+  const Home({super.key, required this.wallpaper, required this.onAppearance});
   @override
   State<Home> createState() => _HomeState();
 }
@@ -59,13 +107,14 @@ class _HomeState extends State<Home> {
   Widget build(BuildContext context) {
     if (!loaded) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     final pages = [
-      SessionsPage(api: api, key: ValueKey('s$gen')),
+      SessionsPage(api: api, wallpaper: widget.wallpaper, key: ValueKey('s$gen')),
       JobsPage(api: api, key: ValueKey('j$gen')),
       SkillsPage(api: api, key: ValueKey('k$gen')),
-      SettingsPage(cfg: cfg, onSaved: () => setState(() {
+      SettingsPage(cfg: cfg, onAppearance: widget.onAppearance, onSaved: () => setState(() {
             api = HermesApi(cfg);
             gen++;
           })),
+      ConnectionsPage(connections: cfg.isSet ? api.connections : null),
     ];
     return Scaffold(
       body: pages[tab],
@@ -77,6 +126,7 @@ class _HomeState extends State<Home> {
           NavigationDestination(icon: Icon(Icons.schedule), label: 'Jobs'),
           NavigationDestination(icon: Icon(Icons.extension_outlined), label: 'Skills'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),
+          NavigationDestination(icon: Icon(Icons.cable), label: 'Connections'),
         ],
       ),
     );
@@ -104,7 +154,8 @@ Widget errorText(String e) =>
 // ---------------- Sessions ----------------
 class SessionsPage extends StatefulWidget {
   final HermesApi api;
-  const SessionsPage({super.key, required this.api});
+  final String wallpaper;
+  const SessionsPage({super.key, required this.api, this.wallpaper = 'none'});
   @override
   State<SessionsPage> createState() => _SessionsPageState();
 }
@@ -137,7 +188,7 @@ class _SessionsPageState extends State<SessionsPage> {
 
   Future<void> _open(String? id, String title) async {
     await Navigator.push(
-        context, MaterialPageRoute(builder: (_) => ChatPage(api: widget.api, sessionId: id, title: title)));
+        context, MaterialPageRoute(builder: (_) => ChatPage(api: widget.api, sessionId: id, title: title, wallpaper: widget.wallpaper)));
     _refresh();
   }
 
@@ -176,6 +227,7 @@ class ChatItem {
   final String kind; // user, assistant, tool, approval, error, note
   String text;
   String? detail;
+  String? runMetadata;
   bool done;
   bool isError;
   Map<String, dynamic>? approval;
@@ -187,7 +239,8 @@ class ChatPage extends StatefulWidget {
   final HermesApi api;
   final String? sessionId;
   final String title;
-  const ChatPage({super.key, required this.api, required this.sessionId, required this.title});
+  final String wallpaper;
+  const ChatPage({super.key, required this.api, required this.sessionId, required this.title, this.wallpaper = 'none'});
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
@@ -241,12 +294,16 @@ class _ChatPageState extends State<ChatPage> {
         if (scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent);
       });
 
+  bool _submitting = false;
+
   Future<void> _send() async {
     final text = input.text.trim();
-    if (text.isEmpty || runId != null) return;
+    if (text.isEmpty || runId != null || _submitting) return;
+    _submitting = true;
     try {
       if (sessionId == null) {
         sessionId = (await widget.api.createSession())['id'].toString();
+        if (!mounted) return;
         title = text.length > 40 ? '${text.substring(0, 40)}…' : text;
       }
       setState(() {
@@ -254,6 +311,7 @@ class _ChatPageState extends State<ChatPage> {
         input.clear();
       });
       final id = await widget.api.startRun(sessionId!, text);
+      if (!mounted) return;
       setState(() => runId = id);
       bubble = null;
       tools.clear();
@@ -261,7 +319,9 @@ class _ChatPageState extends State<ChatPage> {
           .runEvents(id)
           .listen(_onEvent, onError: (e) => _finish(error: e.toString()), onDone: () => _finish());
     } catch (e) {
-      setState(() => items.add(ChatItem('error', e.toString())));
+      if (mounted) setState(() => items.add(ChatItem('error', e.toString())));
+    } finally {
+      _submitting = false;
     }
     _toEnd();
   }
@@ -302,8 +362,18 @@ class _ChatPageState extends State<ChatPage> {
               detail: ev['command']?.toString(), approval: ev));
         case 'run.completed':
           final out = (ev['output'] ?? '').toString();
-          if (bubble == null && out.isNotEmpty) items.add(ChatItem('assistant', out));
-          if (bubble != null && out.isNotEmpty) bubble!.text = out;
+          if (bubble == null && out.isNotEmpty) items.add(bubble = ChatItem('assistant', out));
+          if (bubble != null) {
+            if (out.isNotEmpty) bubble!.text = out;
+            final runtime = ev['runtime'];
+            final model = runtime is Map ? runtime['model'] : null;
+            final usage = ev['usage'];
+            final total = usage is Map ? usage['total_tokens'] : null;
+            final name = model is String && model.trim().isNotEmpty ? model.trim() : null;
+            bubble!.runMetadata = total is int && total > 0
+                ? '${name ?? 'Model unconfirmed'} · ${MaterialLocalizations.of(context).formatDecimal(total)} tokens'
+                : name;
+          }
           runId = null;
         case 'run.failed' || 'run.interrupted':
           items.add(ChatItem('error', (ev['error'] ?? 'The run failed.').toString()));
@@ -318,9 +388,12 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _answer(ChatItem item, String choice) async {
     try {
-      await widget.api
-          .approve(item.approval!['run_id'].toString(), choice, item.approval!['request_id']?.toString());
-      setState(() => item.answered = choice);
+      final approval = item.approval!;
+      final requestId = approval['request_id'] ?? approval['prompt_id'];
+      final generation = approval['execution_generation'];
+      await widget.api.approve(approval['run_id'].toString(), choice, requestId?.toString(),
+          expectedGeneration: generation is int ? generation : null);
+      if (mounted) setState(() => item.answered = choice);
     } catch (e) {
       if (mounted) snack(context, e);
     }
@@ -374,7 +447,15 @@ class _ChatPageState extends State<ChatPage> {
             decoration: BoxDecoration(
                 color: me ? const Color(0xFF2B3340) : const Color(0xFF1C1F25),
                 borderRadius: BorderRadius.circular(12)),
-            child: SelectableText(it.text),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(it.text),
+                if (it.runMetadata != null)
+                  Chip(label: Text(it.runMetadata!)),
+              ],
+            ),
           ),
         );
       case 'tool':
@@ -451,7 +532,12 @@ class _ChatPageState extends State<ChatPage> {
             ),
           ],
         ),
-        body: Column(children: [
+        body: Stack(fit: StackFit.expand, children: [
+          if (widget.wallpaper != 'none')
+            IgnorePointer(child: ExcludeSemantics(child: Opacity(opacity: 0.35,
+              child: AppearanceWallpaperPreview(wallpaperId: widget.wallpaper,
+                reduceMotion: MediaQuery.disableAnimationsOf(context))))),
+          Column(children: [
           Expanded(
             child: ListView.builder(
               controller: scroll,
@@ -484,6 +570,7 @@ class _ChatPageState extends State<ChatPage> {
               ]),
             ),
           ),
+        ]),
         ]),
       );
 }
@@ -662,7 +749,8 @@ class _SkillsPageState extends State<SkillsPage> {
 class SettingsPage extends StatefulWidget {
   final HermesConfig cfg;
   final VoidCallback onSaved;
-  const SettingsPage({super.key, required this.cfg, required this.onSaved});
+  final Future<void> Function(BuildContext) onAppearance;
+  const SettingsPage({super.key, required this.cfg, required this.onSaved, required this.onAppearance});
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
@@ -703,8 +791,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Connection')),
+        appBar: AppBar(title: const Text('Settings')),
         body: ListView(padding: const EdgeInsets.all(16), children: [
+          ListTile(leading: const Icon(Icons.palette_outlined), title: const Text('Appearance'),
+              onTap: () => widget.onAppearance(context)),
+          const Divider(),
           TextField(
               controller: url,
               keyboardType: TextInputType.url,
