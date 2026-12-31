@@ -101,6 +101,13 @@ const api = {
     scope === undefined ? 'follow' : 'error');
   },
   getRun: (c, runId) => call(c, 'GET', `/v1/runs/${encodeURIComponent(runId)}`),
+  steerRun: async (c, id, input, scope) => {
+    if (scope !== projectScope(c)) throw Error('Connection changed. Reopen the chat.');
+    if (typeof input !== 'string' || !input.trim()) throw Error('Enter a follow-up.');
+    const ack = await call(c, 'POST', `/v1/runs/${encodeURIComponent(id)}/steer`, { input }, 'error');
+    if (ack?.accepted !== true || ack.run_id !== id) throw Error('Follow-up not confirmed');
+    return ack;
+  },
   stopRun: (c, runId) => call(c, 'POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {}),
   approve: async (c, runId, choice, requestId) => {
     // Match the live Hermes approval.respond contract; never infer a choice.

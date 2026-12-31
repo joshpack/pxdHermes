@@ -25,6 +25,11 @@ test('full chat flow against mock Hermes', async () => {
 
     const run = await api.startRun(cfg, s.id, 'clean tmp', null, null, 'Keep a todo list.');
     assert.strictEqual(lastRun.body.instructions, 'Keep a todo list.');
+    const scope = require('../src/api').projectScope(cfg);
+    await assert.rejects(api.steerRun(cfg, run.run_id, 'private', 'wrong'), /connection/i);
+    await assert.rejects(api.steerRun(cfg, 'gone', 'more', scope), /409/);
+    await api.steerRun(cfg, run.run_id, 'more', scope);
+    assert.deepEqual(lastRun.steers, ['more']);
     const events = [];
     await streamRun(cfg, run.run_id, (ev) => {
       events.push(ev);

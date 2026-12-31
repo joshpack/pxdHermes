@@ -314,9 +314,37 @@ function renderText(node, text) {
 }
 // Assistant replies are Markdown: parse with marked, then strip anything unsafe with DOMPurify.
 marked.setOptions({ gfm: true, breaks: true });
+// Keep Markdown HTML images blocked. Replace plain MEDIA lines after sanitizing,
+// never in code samples or links. Reuse requests as streaming text is repainted.
+function showReplyImages(node) {
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const matches = [];
+  while (walker.nextNode() && matches.length < 5) {
+    const t = walker.currentNode;
+    if (t.parentElement.closest('code,pre,a')) continue;
+    const match = t.data.trim().match(/^MEDIA:(?:\/(?:home|Users)\/[\w.-]+\/work\/pxd-media\/([\w.-]+)|data:image\/(?:png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+=*)$/);
+    if (match) matches.push([t, match[1], match[0].slice(6)]);
+  }
+  for (const [t, name, source] of matches) {
+    if (source.length > 7000000 || (name && backend !== 'hermes')) continue;
+    const scope = node._mediaScope ||= (runVisible(activeRun) ? activeRun.mediaScope : cfg.mediaScope);
+    if (name && (!scope || scope !== cfg.mediaScope)) continue;
+    const cache = node._replyImages ||= new Map();
+    if (!cache.has(source)) cache.set(source, name ? H.call('replyImage', name, scope) : Promise.resolve(source));
+    const slot = el('span', 'reply-image', 'Loading image…'); t.replaceWith(slot);
+    const fail = () => { slot.textContent = name ? `Image unavailable: ${name}` : 'Invalid image'; };
+    cache.get(source).then(url => {
+      if (!node.contains(slot)) return;
+      const img = imagePreview(url, name || 'Reply image');
+      img.onerror = fail; img.onload = () => { if (node.isConnected && runVisible(activeRun)) scroll(); };
+      slot.replaceChildren(img);
+    }).catch(fail);
+  }
+}
 function renderMarkdown(node, text) {
   node._raw = String(text || '');
   node.innerHTML = DOMPurify.sanitize(marked.parse(node._raw), { FORBID_TAGS: ['style', 'form', 'input', 'img'] });
+  if (node._raw.includes('MEDIA:')) showReplyImages(node);
   node.querySelectorAll('pre > code').forEach((code) => {
     const lang = ((code.className.match(/language-([\w+#-]+)/) || [])[1] || '').toLowerCase();
     if (lang && hljs.getLanguage(lang)) { try { hljs.highlightElement(code); } catch { /* plain */ } }
@@ -751,6 +779,7 @@ async function reopenLastChat() {
 async function openSession(id, title, source) {
   if (sending) return;
   if (id !== current) clearImageDraft();
+  const historyScope = cfg.mediaScope;
   const revision = ++sessionLoadRevision;
   histGroup = null;
   rememberChat({ id, title: title || id, source: source || null, runId: lastChat()?.id === id ? lastChat().runId || null : null });
@@ -771,7 +800,7 @@ async function openSession(id, title, source) {
   loadSessions();
   try {
     const res = await H.call('messages', id);
-    if (revision !== sessionLoadRevision || current !== id) return;
+    if (revision !== sessionLoadRevision || current !== id || historyScope !== cfg.mediaScope) return;
     let histPlan = null;
     const historicalPlans = [];
     for (const m of res.data || []) {
@@ -881,7 +910,9 @@ function retryFrom(turn) {
 // ---------- plan: Hermes's todo_list shown as a live checklist ----------
 // Sent with every run (Hermes's /v1/runs "instructions", an extra system prompt for the turn): without it the
 // model rarely keeps a list, and the checklist is what this app shows to follow the work.
-const RUN_INSTRUCTIONS = `REQUIRED in this chat: keep a live todo_list. pxdHermes shows it to Josh as a checklist, and it is how he follows your work.
+const RUN_INSTRUCTIONS = `For an image reply, save a copy of the intended raster image (up to 5 MiB) in ~/work/pxd-media with a unique simple alphanumeric filename and extension. Put MEDIA: followed by its absolute path alone on a line. Only files explicitly shared there are viewable.
+
+REQUIRED in this chat: keep a live todo_list. pxdHermes displays it as a live checklist for the user.
 
 Rule: if the request will take more than one tool call or has 3+ parts, your VERY FIRST response must call todo_list with the full plan before or together with any other tool call. Example first response for "clone X, install, test, report":
   todo_list({"todos":[{"id":"1","content":"Clone X","status":"in_progress"},{"id":"2","content":"Install dependencies","status":"pending"},{"id":"3","content":"Run tests","status":"pending"},{"id":"4","content":"Report results","status":"pending"}]})  + terminal(git clone ...)
@@ -1812,10 +1843,29 @@ $('composer').onsubmit = async (e) => {
     ? (current ? (readOnly(currentSource) ? null : projectStore.projectFor(backend, current)) : selectedProject())
     : null;
   const notesSnapshot = projectInstructions(projectSnapshot);
+  const mediaScope = cfg.mediaScope;
   const scopeSnapshot = cfg.projectScope || cfg.baseUrl || '';
   const backendSnapshot = backend;
   const contextRevision = projectContextRevision;
-  if ((!text && !images.length) || imageRead || activeRun || sending || deletingChats.has(chatKey(backend, current))) return;
+  if (activeRun) {
+    const r = activeRun;
+    if (!runVisible(r) || backend !== 'hermes' || isClaudeRun(r.runId)) return imageNotice('Return to the active Hermes chat to send a follow-up.');
+    if (images.length || imageRead) return imageNotice('Follow-ups are text only. Send images after this run.');
+    if (!text || r.steering) return;
+    r.steering = true; imageNotice();
+    try {
+      await H.call('steerRun', r.runId, text, r.scope);
+      if (!runVisible(r) || backend !== 'hermes' || r.scope !== projectScope()) return;
+      if (input.value.trim() === text) { input.value = ''; input.style.height = 'auto'; }
+      addMsg('user', text);
+      if (r === activeRun && !r.thinking.hidden) $('messages').append(r.thinking);
+      scroll();
+    } catch {
+      if (runVisible(r)) imageNotice('Follow-up not confirmed. Check the chat before retrying.');
+    } finally { r.steering = false; }
+    return;
+  }
+  if ((!text && !images.length) || imageRead || sending || deletingChats.has(chatKey(backend, current))) return;
   if (images.length && backend !== 'hermes') return imageNotice('Image paste is available in Hermes chats, not Local Claude.');
   const payload = images.length ? [{ role: 'user', content: [
     ...(text ? [{ type: 'text', text }] : []),
@@ -1860,7 +1910,7 @@ $('composer').onsubmit = async (e) => {
       clearImageDraft();
     }
     rememberChat({ id: sessionId, runId: run.run_id });
-    activeRun = { runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: requested?.model || modelOptions?.model || '' };
+    activeRun = { mediaScope, scope: scopeSnapshot, runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: requested?.model || modelOptions?.model || '' };
     sending = false;
     setBusy(true);
     await H.stream(run.run_id);
@@ -1869,7 +1919,11 @@ $('composer').onsubmit = async (e) => {
 };
 
 $('stopBtn').onclick = async () => { if (activeRun) { try { await H.call('stopRun', activeRun.runId); } catch { /* already done */ } } };
-function setBusy(b) { $('sendBtn').hidden = b; $('stopBtn').hidden = !b; }
+function setBusy(b) {
+  $('sendBtn').hidden = b && isClaudeRun(activeRun?.runId);
+  $('sendBtn').title = b ? 'Send a follow-up to this run (Enter)' : 'Send (Enter)';
+  $('stopBtn').hidden = !b;
+}
 // The event stream dropped but the run may still be going on Hermes: stop drawing it live and follow it
 // like a run left over from a restart, then reload the chat when it ends.
 function lostRun(r) {

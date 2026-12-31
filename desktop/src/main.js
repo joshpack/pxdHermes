@@ -139,7 +139,7 @@ app.whenReady().then(() => {
     if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return { error: 'Not allowed.' };
     try { return await getVoice().transcribe(data); } catch (err) { return { error: err.message || 'Voice to text failed.' }; }
   });
-  ipcMain.handle('cfg:get', () => ({ ...withSshDefaults(cfg), projectScope: projectScope(cfg),
+  ipcMain.handle('cfg:get', () => ({ ...withSshDefaults(cfg), projectScope: projectScope(cfg), mediaScope: require('./reply-image').mediaScope(withSshDefaults(cfg)),
     secretsNotSaved, apiKey: cfg.apiKey ? '••••' : '', cfClientSecret: cfg.cfClientSecret ? '••••' : '' }));
   ipcMain.handle('cfg:set', (_e, next) => {
     for (const k of SECRET_KEYS) if (next[k] === '••••') next[k] = cfg[k];
@@ -176,7 +176,8 @@ app.whenReady().then(() => {
   ipcMain.handle('limits:goat', () => conns.goatLimit(withSshDefaults(cfg)).catch(() => null));
   ipcMain.handle('conn:call', (_e, method, p, body) => conns.call(method, p, body));
   ipcMain.handle('api', async (_e, name, ...args) => {
-    if (!api[name]) throw new Error(`unknown call ${name}`);
+    if (name === 'replyImage') return require('./reply-image').replyImage(withSshDefaults(cfg), args[0], conns.run.bind(conns), args[1]);
+    if (!Object.hasOwn(api, name)) throw new Error(`unknown call ${name}`);
     return api[name](cfg, ...args);
   });
   ipcMain.handle('claude', (_e, name, ...args) => {

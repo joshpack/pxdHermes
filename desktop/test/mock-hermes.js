@@ -48,6 +48,11 @@ function start(port = 0, key = 'testkey') {
       lastRun.body = json;
       return send(202, { run_id: id, status: 'started' });
     }
+    if (req.method === 'POST' && (m = p.match(/^\/v1\/runs\/([^/]+)\/steer$/))) {
+      if (!runs.has(m[1]) || json.input === 'too late') return send(409, { error: { message: 'Run closed' } });
+      (lastRun.steers ||= []).push(json.input);
+      return send(200, { run_id: m[1], accepted: true });
+    }
     if (req.method === "GET" && (m = p.match(/^\/v1\/runs\/([^/]+)$/))) {
       const r = runs.get(m[1]); if (!r) return send(404, { error: { message: "no run" } });
       return send(200, { run_id: m[1], status: "running", execution_generation: 1,
