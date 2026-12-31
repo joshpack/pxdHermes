@@ -46,7 +46,8 @@ test('full chat flow against mock Hermes', async () => {
     assert.strictEqual(events.filter((e) => e.tool === 'todo_list' && e.event === 'tool.completed').length, 4);
     assert.ok(events.at(-1).output.startsWith('Done (once).'));
     const stored = (await api.messages(cfg, s.id)).data;
-    assert.strictEqual(stored.filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content)).length, 2);
+    assert.strictEqual(stored.filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content)).length, 3);
+    assert.match(stored.filter(m => m.role === 'user')[1].content, /\nmore\n/);
     assert.deepStrictEqual(JSON.parse(stored.filter((m) => m.tool_name === 'todo_list').at(-1).content).todos.map((t) => t.status), ['completed', 'completed', 'completed']);
 
     // Cloudflare Access headers go on every request when set.

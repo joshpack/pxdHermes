@@ -802,9 +802,13 @@ async function openSession(id, title, source) {
     const res = await H.call('messages', id);
     if (revision !== sessionLoadRevision || current !== id || historyScope !== cfg.mediaScope) return;
     let histPlan = null;
+    const awaitingReply = [];
+    let anchor = null, position = 0;
     const historicalPlans = [];
     for (const m of res.data || []) {
-      if (m.role === 'user') histPlan = null;
+      const follow = m.role === 'user' && backend === 'hermes' && confirmedFollow(textOf(m.content), id, anchor, position);
+      if (m.role === 'user' && !follow) { histPlan = null; anchor = null; }
+      if (m.role === 'tool' && m.tool_call_id) { anchor = m.tool_call_id; position = 0; }
       if (m.role === 'tool' && TODO_TOOLS.has(m.tool_name)) {
         const snapshot = planSnapshot(m);
         if (snapshot) {
@@ -816,7 +820,16 @@ async function openSession(id, title, source) {
       if (m.role !== 'user' && m.role !== 'assistant') continue;
       const t = textOf(m.content);
       const images = m.role === 'user' ? messageImages(m.content) : [];
-      if (t || images.length) addMsg(m.role, t, m.timestamp, m.role === 'assistant' ? (m.model || sessionModel) : undefined, images);
+      if (assistantWork(m)) for (const node of awaitingReply.splice(0)) receipt(node, true);
+      if (m.role === 'user') {
+        if (follow) position++;
+        if (!follow) awaitingReply.length = 0;
+        if (t || images.length) {
+          const node = addMsg('user', follow || t, m.timestamp, undefined, images);
+          if (!follow) awaitingReply.push(node);
+          else receipt(node, true);
+        }
+      } else if (t) addMsg('assistant', t, m.timestamp, m.model || sessionModel, images);
       if ((m.tool_calls || []).some((tc) => !TODO_TOOLS.has(tc.function?.name || tc.name))) {
         const g = histGroup && histGroup.isConnected && histGroup === $('messages').lastElementChild ? histGroup : (histGroup = activityGroup(null));
         g._parts.history = true; g._parts.done = true;
@@ -898,6 +911,78 @@ function addMsg(role, text, when, model, images = []) {
   $('messages').append(turn); setWelcome(); return d;
 }
 
+// A successful steer only means queued. Look for the injected user turn
+// after a tool from this run, followed by actual assistant work.
+function receipt(node, read) {
+  if (!node?.isConnected) return;
+  const bar = node.closest('.turn').querySelector('.msg-bar');
+  const mark = bar.querySelector('.receipt') || el('span', 'receipt');
+  mark.classList.toggle('read', read);
+  mark.title = read ? 'Acknowledged by assistant' : 'Waiting for assistant acknowledgment';
+  mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', mark.title);
+  mark.textContent = read ? '✓' : '◷';
+  if (!mark.parentElement) bar.prepend(mark);
+}
+// Never reconstruct a steer acknowledgment from wrapper-shaped user text.
+// Keep only a bounded, in-memory record of live confirmations for reopening.
+const confirmedReceipts = new Map();
+const receiptKey = (session, call, index) => JSON.stringify([projectScope(), session, call, index]);
+function confirmedFollow(raw, session, call, index) {
+  const text = injectedText(raw);
+  if (text && call && confirmedReceipts.get(receiptKey(session, call, index)) === text) return text;
+}
+function injectedText(text) {
+  return /^\[OUT-OF-BAND USER MESSAGE — [^\n]*\]\n([\s\S]+)\n\[\/OUT-OF-BAND USER MESSAGE\]$/.exec(text)?.[1]?.trim();
+}
+function assistantWork(m) {
+  return m.role === 'assistant' && (m.tool_calls?.length || textOf(m.content).trim());
+}
+async function checkReceipts(r, attempt = 0) {
+  const valid = () => runVisible(r) && backend === 'hermes' && r.scope === projectScope() && r.queue.some(q => q.node.isConnected && !q.read);
+  if (!valid() || !r.callIds.size) return;
+  if (r.checking) { r.recheck = true; return; }
+  r.lastCheck = Date.now();
+  clearTimeout(r.receiptTimer);
+  r.checking = true;
+  const batch = r.queue.slice();
+  try {
+    const rows = (await H.call('messages', r.sessionId)).data || [];
+    if (!valid() || r.steering) return;
+    const start = rows.findIndex(m => m.role === 'tool' && r.callIds.has(m.tool_call_id));
+    if (start < 0) return;
+    let anchor = null, position = 0;
+    const waiting = [], seen = new Map();
+    for (const m of rows.slice(start)) {
+      if (m.role === 'tool' && m.tool_call_id) { anchor = m.tool_call_id; position = 0; }
+      if (m.role === 'user') {
+        const text = injectedText(textOf(m.content));
+        if (!text || !batch.some(q => q.text === text) || !r.callIds.has(anchor)) break;
+        waiting.push({ text, key: receiptKey(r.sessionId, anchor, position) });
+        position++;
+      } else if (waiting.length && assistantWork(m)) {
+        for (const { text, key } of waiting.splice(0)) {
+          if (!seen.has(text)) seen.set(text, []);
+          seen.get(text).push(key);
+        }
+      }
+    }
+    for (const [text, keys] of seen) {
+      const matches = r.queue.filter(q => q.text === text);
+      if (matches.length !== keys.length || matches.some(q => !batch.includes(q))) continue;
+      matches.forEach((q, i) => {
+        q.read = true; receipt(q.node, true);
+        confirmedReceipts.set(keys[i], text);
+        if (confirmedReceipts.size > 256) confirmedReceipts.delete(confirmedReceipts.keys().next().value);
+      });
+    }
+  } catch { /* Never infer acknowledgment from a missing transcript. */ }
+  finally {
+    r.checking = false;
+    if (r.recheck) { r.recheck = false; void checkReceipts(r); }
+    else if (valid() && attempt < 4) r.receiptTimer = setTimeout(() => checkReceipts(r, attempt + 1), 600 * (attempt + 1));
+  }
+}
+
 function retryFrom(turn) {
   if (activeRun || sending) return;
   let p = turn.previousElementSibling;
@@ -938,7 +1023,7 @@ function planFromMessages(msgs, calls) {
   const snapshots = [];
   for (let i = msgs.length - 1; i >= 0; i--) {
     const m = msgs[i];
-    if (m.role === 'user') break;
+    if (m.role === 'user' && !injectedText(textOf(m.content))) break;
     if (m.role === 'tool' && calls.has(m.tool_call_id) && TODO_TOOLS.has(m.tool_name)) {
       const snapshot = planSnapshot(m);
       if (snapshot) snapshots.push(snapshot);
@@ -1857,12 +1942,13 @@ $('composer').onsubmit = async (e) => {
       await H.call('steerRun', r.runId, text, r.scope);
       if (!runVisible(r) || backend !== 'hermes' || r.scope !== projectScope()) return;
       if (input.value.trim() === text) { input.value = ''; input.style.height = 'auto'; }
-      addMsg('user', text);
+      const node = addMsg('user', text);
+      receipt(node, false); r.queue.push({ node, text });
       if (r === activeRun && !r.thinking.hidden) $('messages').append(r.thinking);
       scroll();
     } catch {
       if (runVisible(r)) imageNotice('Follow-up not confirmed. Check the chat before retrying.');
-    } finally { r.steering = false; }
+    } finally { r.steering = false; void checkReceipts(r); }
     return;
   }
   if ((!text && !images.length) || imageRead || sending || deletingChats.has(chatKey(backend, current))) return;
@@ -1892,7 +1978,7 @@ $('composer').onsubmit = async (e) => {
       currentTitle = text.slice(0, 60) || 'Image';
       rememberChat({ id: s.id, title: currentTitle, source: null, runId: null });
     }
-    if (!images.length) addMsg('user', text);
+    let promptNode = images.length ? null : addMsg('user', text);
     $('messages').append(thinking); scroll();
     if (!images.length) { input.value = ''; input.style.height = 'auto'; }
     const sessionId = current;
@@ -1904,13 +1990,13 @@ $('composer').onsubmit = async (e) => {
       ? await H.call('startRun', sessionId, payload, requested, runModelOptions(), instructions, scopeSnapshot)
       : await H.call('startRun', sessionId, payload, requested, runModelOptions(), instructions);
     if (images.length) {
-      addMsg('user', text, undefined, undefined, images);
+      promptNode = addMsg('user', text, undefined, undefined, images);
       $('messages').append(thinking);
       if (input.value.trim() === text) { input.value = ''; input.style.height = 'auto'; }
       clearImageDraft();
     }
     rememberChat({ id: sessionId, runId: run.run_id });
-    activeRun = { mediaScope, scope: scopeSnapshot, runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: requested?.model || modelOptions?.model || '' };
+    activeRun = { promptNode, queue: [], callIds: new Set(), mediaScope, scope: scopeSnapshot, runId: run.run_id, sessionId, selectionRevision, startedAt: Date.now() / 1000, bubble: null, text: '', tools: new Map(), thinking, model: requested?.model || modelOptions?.model || '' };
     sending = false;
     setBusy(true);
     await H.stream(run.run_id);
@@ -1950,6 +2036,14 @@ function finishRun() {
 H.onRunEvent((runId, ev) => {
   const r = activeRun;
   if (!r || r.runId !== runId) return;
+  if (r.promptNode && (ev.event === 'tool.started' ||
+      (ev.event === 'message.delta' && ev.delta?.trim?.()) ||
+      (ev.event === 'run.completed' && ev.output?.trim?.()))) {
+    receipt(r.promptNode, true); r.promptNode = null;
+  }
+  if (ev.event === 'tool.started' && ev.tool_call_id) r.callIds?.add(ev.tool_call_id);
+  if (r.queue?.length && (['tool.started', 'message.interim', 'run.completed'].includes(ev.event) ||
+      (ev.event === 'message.delta' && Date.now() - (r.lastCheck || 0) > 2500))) void checkReceipts(r);
   if (ev.event === 'run.completed') {
     r.planModel = typeof ev.runtime?.model === 'string' ? ev.runtime.model.trim() : '';
     if (r.planCalls?.size) r.planModels = rememberPlanModels(r);

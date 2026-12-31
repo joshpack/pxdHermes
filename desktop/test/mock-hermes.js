@@ -45,12 +45,13 @@ function start(port = 0, key = 'testkey') {
     if ((m = p.match(/^\/api\/sessions\/([^/]+)\/messages$/))) { const id = decodeURIComponent(m[1]); if (!sessions.has(id)) return send(404, { error: { message: "Session not found" } }); return send(200, { object: "list", data: msgs.get(id) }); }
     if (p === '/v1/runs' && req.method === 'POST') {
       const id = `run_${runs.size + 1}`; runs.set(id, { input: json.input, session_id: json.session_id });
+      lastRun.steers = runs.get(id).steers = [];
       lastRun.body = json;
       return send(202, { run_id: id, status: 'started' });
     }
     if (req.method === 'POST' && (m = p.match(/^\/v1\/runs\/([^/]+)\/steer$/))) {
       if (!runs.has(m[1]) || json.input === 'too late') return send(409, { error: { message: 'Run closed' } });
-      (lastRun.steers ||= []).push(json.input);
+      runs.get(m[1]).steers.push(json.input);
       return send(200, { run_id: m[1], accepted: true });
     }
     if (req.method === "GET" && (m = p.match(/^\/v1\/runs\/([^/]+)$/))) {
@@ -149,6 +150,7 @@ function start(port = 0, key = 'testkey') {
         // Session-bound runs (every run this app starts) carry prompt_id, not request_id (gateway/session_pending_controls.py).
         ev('approval.request', { kind: 'approval', prompt_id: 'req1', execution_generation: 1, command: 'rm -rf /tmp/x', description: 'recursive delete', choices: ['once', 'deny', 'session', 'always'] });
       });
+      for (const text of r.steers) msgs.get(r.session_id)?.push({ role: 'user', content: `[OUT-OF-BAND USER MESSAGE — test]\n${text}\n[/OUT-OF-BAND USER MESSAGE]` });
       ev('approval.responded', { choice });
       ev('tool.completed', { tool: 'terminal', duration: 0.1, error: choice === 'deny', preview: choice === 'deny' ? 'BLOCKED: denied' : 'ok' });
       const out = `Done (${choice}).\n\n### Fallback Chain (ordered)\n\n| Order | Provider | Model |\n|---|---|---|\n| 1 | \`openrouter\` (free) | \`nemotron\` |\n| 2 | \`custom\` | **glm-5.3** |\n\n- item one\n- item two\n\n\`\`\`python\ndef hi():\n    return 1\n\`\`\`\n\n[link](https://example.com) <img src=x onerror=alert(1)><script>alert(2)</script>`;
